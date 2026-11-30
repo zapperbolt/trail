@@ -1,0 +1,31 @@
+// See https://svelte.dev/docs/kit/types#app.d.ts
+declare global {
+	namespace App {
+		interface Locals {
+			authed: boolean;
+			user: { id: number; email: string; admin: boolean } | null;
+		}
+		interface Platform {
+			env: {
+				/** Signed in: this person's database. Signed out: the directory. */
+				DB: D1Database;
+				RAW: KVNamespace;
+				/** The directory of accounts; set once signed in. */
+				CONTROL: D1Database;
+				CONTROL_KV: KVNamespace;
+				AI: Ai;
+				BACKUPS?: R2Bucket;
+				INBOX_ADDRESS: string;
+				OWNER_EMAIL?: string;
+				SESSION_SECRET: string;
+				PASSCODE: string;
+				/** Sends an email from the app's own domain. Added by worker/index.ts. */
+				SEND_MAIL?: (mail: { to: string; subject: string; text: string }) => Promise<void>;
+				[binding: string]: unknown;
+			};
+			ctx: ExecutionContext;
+		}
+	}
+}
+
+export {};

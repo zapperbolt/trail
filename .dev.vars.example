@@ -1,0 +1,6 @@
+SESSION_SECRET=replace-with-different-long-random-hex
+PASSCODE=pick-a-passcode
+# The address of whoever runs this Trail: the first account, and the passcode fallback.
+OWNER_EMAIL=you@example.com
+# The private address Gmail forwards the host's bank alerts to. Make up a hard-to-guess one.
+INBOX_ADDRESS=alerts-replace-with-random-letters@example.com

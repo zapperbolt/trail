@@ -1,0 +1,10 @@
+{
+	// Read ONLY by @sveltejs/adapter-cloudflare at build time, so it writes the
+	// SvelteKit worker to .svelte-kit/cloudflare/_worker.js. Deploys use
+	// wrangler.jsonc, whose main (worker/index.ts) wraps that file and adds email.
+	"name": "trail",
+	"main": ".svelte-kit/cloudflare/_worker.js",
+	"compatibility_date": "2025-09-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" }
+}

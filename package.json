@@ -1,0 +1,40 @@
+{
+	"name": "trail",
+	"private": true,
+	"version": "0.0.1",
+	"type": "module",
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "vitest run",
+		"db:migrate:local": "wrangler d1 migrations apply monion --local",
+		"cf:dev": "npm run build && wrangler dev",
+		"db:migrate:all": "for d in monion trail-u1 trail-u2 trail-u3 trail-u4 trail-u5 trail-u6 trail-u7 trail-u8 trail-u9; do wrangler d1 migrations apply $d --remote || exit 1; done"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^5.20261119.1",
+		"@fontsource-variable/fraunces": "^5.3.0",
+		"@fontsource-variable/instrument-sans": "^5.3.0",
+		"@sveltejs/adapter-cloudflare": "^7.2.10",
+		"@sveltejs/kit": "^2.48.5",
+		"@sveltejs/vite-plugin-svelte": "^6.2.1",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/html-to-text": "^9.0.4",
+		"svelte": "^5.43.8",
+		"svelte-check": "^4.3.4",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^5.9.3",
+		"vite": "^7.2.2",
+		"vitest": "^3.2.7",
+		"wrangler": "^4.165.0"
+	},
+	"dependencies": {
+		"html-to-text": "^9.0.5",
+		"postal-mime": "^2.7.6",
+		"unpdf": "^2.2.1"
+	}
+}

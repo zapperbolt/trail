@@ -1,0 +1,345 @@
+import { describe, expect, it } from 'vitest';
+import { ingestEmail } from './ingest';
+import {
+	accountActivity,
+	addAccount,
+	deleteAccount,
+	addRule,
+	categoryTotals,
+	paidBackFor,
+	spendsBefore,
+	confirmTransfer,
+	createManual,
+	fileByName,
+	getRow,
+	incomeByCategory,
+	linkAccount,
+	listAccounts,
+	listAllAccounts,
+	listCategories,
+	matchCandidates,
+	monthSummary,
+	saveCorrection,
+	searchLedger,
+	setAccountBalance,
+	setAccountKind,
+	setSetting,
+	uncategorised
+} from './ledger';
+import { applyBuiltinCategories, exportAll, markCardPayments, wipeStep } from './maintenance';
+import { parseStatement } from './statement';
+import { importRows, statusOf } from './statement-import';
+import { testDb, testKv } from './testdb';
+
+// Every value below is made up.
+const email = (o: { from?: string; id: string; amount: string; to: string; card?: string; received?: boolean }) =>
+	[
+		`From: Bank Alerts <${o.from ?? 'ibanking.alert@dbs.com'}>`,
+		'To: owner@example.com',
+		'Subject: Card Transaction Alert',
+		'Date: Wed, 18 Nov 2026 12:31:00 +0800',
+		`Message-ID: <${o.id}@bank>`,
+		'Content-Type: text/plain; charset=utf-8',
+		'',
+		'Date & Time: 18 NOV 12:30 (SGT)',
+		`Amount: SGD${o.amount}`,
+		...(o.received
+			? ['You have received a payment.', `From: ${o.to}`, `To: Your DBS/POSB account ending ${o.card ?? '4321'}`]
+			: [`From: DBS/POSB card ending ${o.card ?? '4321'}`, `To: ${o.to}`]),
+		''
+	].join('\r\n');
+
+const ANY: Parameters<typeof searchLedger>[1] = { start: null, end: null, flow: 'all', q: '', categoryId: null, accountId: null, minMinor: null, maxMinor: null };
+const NOV = { start: '2026-10-31T16:00:00.000Z', end: '2026-11-30T16:00:00.000Z' };
+
+// These alerts use a layout the parser reads itself, so the model is never asked.
+const AI = { run: async () => Promise.reject(new Error('the AI model was asked')) };
+
+async function setup() {
+	const env = { DB: testDb(), RAW: testKv(), AI };
+	const ingest = async (o: Parameters<typeof email>[0]) => {
+		const out = await ingestEmail(env, { gmailId: o.id, raw: email(o) });
+		if (!('transactionId' in out)) throw new Error(`not booked: ${out.status}`);
+		return (await getRow(env.DB, out.transactionId))!;
+	};
+	const tx = (account: number, direction: string, flow: string | null, amount: number, name: string, at: string) =>
+		env.DB.prepare(
+			`INSERT INTO transactions (source, received_at, account_id, parsed_direction, flow, parsed_amount_minor, parsed_currency, parsed_counterparty, parsed_occurred_at)
+			 VALUES ('manual', ?6, ?1, ?2, ?3, ?4, 'SGD', ?5, ?6)`
+		)
+			.bind(account, direction, flow, amount, name, at)
+			.run();
+	return { ...env, ingest, tx };
+}
+
+describe('ingest', () => {
+	it('books an alert once, with its account and a built-in category', async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'a1', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		expect(row).toMatchObject({ direction: 'debit', amount_minor: 1250, currency: 'SGD', category_name: 'Food & drink', account_label: 'DBS •4321' });
+		expect(row.occurred_at).toBe('2026-11-18T04:30:00.000Z');
+		expect(await ingestEmail(t, { gmailId: 'a1', raw: email({ id: 'a1', amount: '12.50', to: 'KOPITIAM BEDOK' }) })).toMatchObject({ status: 'duplicate' });
+		expect(await searchLedger(t.DB, ANY)).toHaveLength(1);
+	});
+	it("lets the owner's rule win over the built-in list", async () => {
+		const t = await setup();
+		const other = (await listCategories(t.DB)).find((c) => c.name === 'Other')!;
+		await addRule(t.DB, 'kopitiam', 'category', other.id);
+		expect((await t.ingest({ id: 'a2', amount: '5.00', to: 'KOPITIAM BEDOK' })).category_name).toBe('Other');
+	});
+	it('files a credit card bill payment as a transfer, not spending', async () => {
+		const t = await setup();
+		expect((await t.ingest({ id: 'a3', amount: '300.00', to: 'DBS CARDS' })).direction).toBe('transfer');
+		expect(await monthSummary(t.DB, '2026-11')).toMatchObject([{ income: 0, spend: 0 }]);
+	});
+	it('names the account after a bank added in Settings', async () => {
+		const t = await setup();
+		await setSetting(t.DB, 'banks', JSON.stringify([{ name: 'Kopi Bank', domain: 'kopibank.sg' }]));
+		expect((await t.ingest({ id: 'a4', from: 'alerts@kopibank.sg', amount: '9.00', to: 'SHOPEE SG', card: '7777' })).account_label).toBe('KOPI •7777');
+	});
+	it("keeps the owner's corrections when an email is read again", async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'a5', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		await saveCorrection(t.DB, row.id, { direction: 'debit', amount_minor: 999, currency: 'SGD', counterparty: 'Lunch', occurred_at: row.occurred_at, category_id: null, note: null, ignored: false });
+		await ingestEmail(t, { gmailId: 'a5', raw: email({ id: 'a5', amount: '12.50', to: 'KOPITIAM BEDOK' }), reparse: true });
+		expect(await getRow(t.DB, row.id)).toMatchObject({ amount_minor: 999, counterparty: 'Lunch' });
+	});
+});
+
+describe('accounts', () => {
+	async function three() {
+		const t = await setup();
+		await t.DB.prepare(`INSERT INTO accounts (id, last4, institution) VALUES (1, '1111', 'dbs'), (2, '2222', 'dbs'), (3, '3333', 'dbs')`).run();
+		return t;
+	}
+	it('shows a linked card under its account, and refuses a chain', async () => {
+		const t = await three();
+		await t.tx(1, 'debit', 'out', 1000, 'A', '2026-11-05T04:00:00.000Z');
+		await t.tx(2, 'debit', 'out', 500, 'B', '2026-11-06T04:00:00.000Z');
+		expect(await linkAccount(t.DB, 2, 1)).toBe(true);
+		expect(await linkAccount(t.DB, 1, 3)).toBe(false);
+		expect(await linkAccount(t.DB, 3, 2)).toBe(false);
+		expect(await linkAccount(t.DB, 1, 1)).toBe(false);
+		expect((await listAccounts(t.DB)).map((a) => a.id)).toEqual([1, 3]);
+		expect(await searchLedger(t.DB, { ...ANY, accountId: 1 })).toHaveLength(2);
+		expect((await searchLedger(t.DB, ANY)).map((r) => r.account_label)).toEqual(['DBS •1111', 'DBS •1111']);
+		expect(await accountActivity(t.DB, NOV.start, NOV.end)).toMatchObject([{ account_id: 1, count: 2, month_out: 1500, month_in: 0 }]);
+		await linkAccount(t.DB, 2, null);
+		expect(await accountActivity(t.DB, NOV.start, NOV.end)).toHaveLength(2);
+	});
+	it('moves a balance by everything since it was set, transfers included', async () => {
+		const t = await three();
+		await t.tx(1, 'debit', 'out', 700, 'before', '2026-11-01T04:00:00.000Z');
+		await setAccountBalance(t.DB, 1, 100_000, new Date('2026-11-10T00:00:00Z'));
+		await t.tx(1, 'debit', 'out', 2500, 'spend', '2026-11-11T04:00:00.000Z');
+		await t.tx(1, 'credit', 'in', 10_000, 'pay', '2026-11-12T04:00:00.000Z');
+		await t.tx(1, 'transfer', 'out', 5000, 'DBS CARDS', '2026-11-13T04:00:00.000Z');
+		await t.tx(1, 'transfer', null, 9999, 'unknown way', '2026-11-13T05:00:00.000Z');
+		const [a] = await accountActivity(t.DB, NOV.start, NOV.end);
+		expect(a.since_balance).toBe(-2500 + 10_000 - 5000);
+		// Transfers are not income or spending.
+		expect(a).toMatchObject({ month_in: 10_000, month_out: 3200 });
+	});
+	it('clears a card balance when it is linked, and only roots take a kind', async () => {
+		const t = await three();
+		await setAccountBalance(t.DB, 2, 500);
+		await linkAccount(t.DB, 2, 1);
+		await setAccountKind(t.DB, 2, 'credit');
+		expect((await listAllAccounts(t.DB)).find((a) => a.id === 2)).toMatchObject({ balance_minor: null, kind: 'bank', linked_to: 1 });
+	});
+	it('takes an account added by hand, and alerts then land on it', async () => {
+		const t = await setup();
+		expect(await addAccount(t.DB, 'trust', '8888', 'Trust card', 'credit')).toBe(true);
+		expect(await addAccount(t.DB, 'trust', '8888', null, 'bank')).toBe(false);
+		const row = await t.ingest({ id: 'm1', from: 'alerts@trustbank.sg', amount: '9.00', to: 'SHOPEE SG', card: '8888' });
+		expect(row.account_label).toBe('Trust card');
+		const [acc] = await listAllAccounts(t.DB);
+		expect(await deleteAccount(t.DB, acc.id)).toBe(false);
+		await addAccount(t.DB, 'dbs', '0001', null, 'bank');
+		const empty = (await listAllAccounts(t.DB)).find((a) => a.last4 === '0001')!;
+		expect(await deleteAccount(t.DB, empty.id)).toBe(true);
+	});
+	it('counts a hand-added transaction in the balance of the account picked for it', async () => {
+		const t = await three();
+		await setAccountBalance(t.DB, 1, 10_000, new Date('2026-11-10T00:00:00Z'));
+		const id = await createManual(t.DB, { direction: 'debit', amount_minor: 1500, currency: 'SGD', counterparty: 'Cash', occurred_at: '2026-11-12T04:00:00.000Z', category_id: null, note: null, ignored: false, account_id: 1 });
+		expect((await accountActivity(t.DB, NOV.start, NOV.end))[0].since_balance).toBe(-1500);
+		// Moving it to another account takes it out again; a form with no picker leaves it alone.
+		const c = { direction: 'debit' as const, amount_minor: 1500, currency: 'SGD', counterparty: 'Cash', occurred_at: '2026-11-12T04:00:00.000Z', category_id: null, note: null, ignored: false };
+		await saveCorrection(t.DB, id, c);
+		expect((await getRow(t.DB, id))!.account_id).toBe(1);
+		await saveCorrection(t.DB, id, { ...c, account_id: 3 });
+		expect((await getRow(t.DB, id))!.account_id).toBe(3);
+	});
+	it('treats money arriving on a credit card as the bill being paid', async () => {
+		const t = await setup();
+		const spend = await t.ingest({ id: 'c1', amount: '20.00', to: 'SHOPEE SG', card: '9999' });
+		await setAccountKind(t.DB, spend.account_id!, 'credit');
+		const raw = email({ id: 'c2', amount: '20.00', to: 'SOMEONE', card: '9999', received: true });
+		const out = await ingestEmail(t, { gmailId: 'c2', raw });
+		const row = 'transactionId' in out ? await getRow(t.DB, out.transactionId) : null;
+		expect(row?.direction).toBe('transfer');
+	});
+	it('does not suggest a transfer between a card and its own account', async () => {
+		const t = await three();
+		const now = new Date().toISOString();
+		await t.tx(1, 'debit', 'out', 5000, 'A', now);
+		await t.tx(2, 'credit', 'in', 5000, 'B', now);
+		await linkAccount(t.DB, 2, 1);
+		expect((await matchCandidates(t.DB)).map((c) => c.account_id)).toEqual([1, 1]);
+	});
+});
+
+describe('statement import', () => {
+	const pages = [
+		'Consolidated Statement\nS/N: EN0000\nTAN WEI MING\nAccount Summary',
+		`My Account Account No. 111-222333-4
+Date Description Withdrawal (-) Deposit (+) Balance
+CURRENCY: SINGAPORE DOLLAR
+Balance Brought Forward SGD 100.00
+02/01/2026 Advice Point-Of-Sale Transaction or Proceeds
+NETS QR PAYMENT 600000000000001
+TO: AH SENG KOPI
+1.80 98.20
+03/01/2026 Bill Payment
+DBSC-4119110012345678 : I-BANK
+50.00 48.20
+08/01/2026 GIRO Salary
+ACME PTE LTD
+1,000.00 1,048.20
+Total Balance Carried Forward in SGD: 51.80 1,000.00 1,048.20`
+	];
+	it('adds entries once, sets the balance, and spots a card bill', async () => {
+		const t = await setup();
+		const s = parseStatement(pages);
+		expect(s.warnings).toEqual([]);
+		expect(await importRows(t.DB, s, s.rows)).toBe(3);
+		expect((await statusOf(t.DB, s.rows)).map((x) => x.status)).toEqual(['imported', 'imported', 'imported']);
+		expect(await importRows(t.DB, s, s.rows)).toBe(0);
+		const rows = await searchLedger(t.DB, ANY);
+		expect(rows.map((r) => [r.counterparty, r.direction, r.category_name])).toEqual([
+			['ACME PTE LTD', 'credit', 'Salary'],
+			['DBSC-4119110012345678 : I-BANK', 'transfer', null],
+			['AH SENG KOPI', 'debit', 'Food & drink']
+		]);
+		expect(await listAllAccounts(t.DB)).toMatchObject([{ last4: '3334', nickname: 'My Account', balance_minor: 104_820, balance_at: '2026-01-08T16:00:00.000Z' }]);
+		// Everything in the statement is already inside its closing balance.
+		expect((await accountActivity(t.DB, NOV.start, NOV.end))[0].since_balance).toBe(0);
+	});
+	it('leaves out an entry a bank alert already brought in', async () => {
+		const t = await setup();
+		await createManual(t.DB, { direction: 'debit', amount_minor: 180, currency: 'SGD', counterparty: 'Kopi', occurred_at: '2026-01-02T03:00:00.000Z', category_id: null, note: null, ignored: false });
+		const s = parseStatement(pages);
+		expect((await statusOf(t.DB, s.rows)).map((x) => x.status)).toEqual(['matched', 'new', 'new']);
+		// Importing nothing still reads the balance off the statement.
+		expect(await importRows(t.DB, s, [])).toBe(0);
+		expect(await listAllAccounts(t.DB)).toMatchObject([{ balance_minor: 104_820 }]);
+	});
+});
+
+describe('upkeep', () => {
+	it('files by name and remembers it', async () => {
+		const t = await setup();
+		await t.ingest({ id: 'u1', amount: '8.00', to: 'ZZ UNKNOWN STALL' });
+		expect(await uncategorised(t.DB, 'debit')).toHaveLength(1);
+		const food = (await listCategories(t.DB)).find((c) => c.name === 'Food & drink')!;
+		await fileByName(t.DB, 'zz unknown stall', food.id);
+		expect(await uncategorised(t.DB, 'debit')).toHaveLength(0);
+		expect((await t.ingest({ id: 'u2', amount: '6.00', to: 'ZZ UNKNOWN STALL' })).category_name).toBe('Food & drink');
+	});
+	it('keeps income and spending categories apart for the same name', async () => {
+		const t = await setup();
+		const cats = await listCategories(t.DB);
+		const id = (n: string) => cats.find((c) => c.name === n)!.id;
+		await fileByName(t.DB, 'tan wei ming', id('Paid back'));
+		await fileByName(t.DB, 'tan wei ming', id('Food & drink'));
+		expect((await t.ingest({ id: 'k1', amount: '8.00', to: 'TAN WEI MING' })).category_name).toBe('Food & drink');
+		const raw = email({ id: 'k2', amount: '8.00', to: 'TAN WEI MING', received: true });
+		const out = await ingestEmail(t, { gmailId: 'k2', raw });
+		expect('transactionId' in out && (await getRow(t.DB, out.transactionId))).toMatchObject({ direction: 'refund', category_name: 'Paid back' });
+		// Paid back lowers spending; it is not income.
+		expect(await incomeByCategory(t.DB, '2026-11')).toEqual([]);
+		expect(await monthSummary(t.DB, '2026-11')).toMatchObject([{ income: 0, spend: 0, refunds: 800 }]);
+	});
+	it('ties money in to the spend it pays back, lowering that category', async () => {
+		const t = await setup();
+		const dinner = await t.ingest({ id: 'p1', amount: '60.00', to: 'TOAST BOX' });
+		const out = await ingestEmail(t, { gmailId: 'p2', raw: email({ id: 'p2', amount: '30.00', to: 'TAN WEI MING', received: true }) });
+		const back = 'transactionId' in out ? out.transactionId : 0;
+		expect((await spendsBefore(t.DB, dinner.occurred_at)).map((x) => x.id)).toEqual([dinner.id]);
+		await paidBackFor(t.DB, dinner.id, back);
+		expect(await getRow(t.DB, back)).toMatchObject({ direction: 'refund', category_name: 'Food & drink', refund_of_id: dinner.id });
+		expect(await categoryTotals(t.DB, NOV.start, NOV.end)).toMatchObject([{ name: 'Food & drink', total: 3000 }]);
+		expect(await monthSummary(t.DB, '2026-11')).toMatchObject([{ income: 0, spend: 3000 }]);
+	});
+	it('files ShopBack money as cashback, which lowers spending', async () => {
+		const t = await setup();
+		const raw = email({ id: 'k3', amount: '5.00', to: 'SHOPBACK PTE LTD', received: true });
+		const out = await ingestEmail(t, { gmailId: 'k3', raw });
+		expect('transactionId' in out && (await getRow(t.DB, out.transactionId))).toMatchObject({ direction: 'refund', category_name: 'Cashback' });
+	});
+	it('lets a new rule replace a built-in guess, and keeps "Uncategorised" when chosen', async () => {
+		const t = await setup();
+		const cats = await listCategories(t.DB);
+		const id = (n: string) => cats.find((c) => c.name === n)!.id;
+		const row = await t.ingest({ id: 'f1', amount: '9.00', to: 'GRAB RIDE' });
+		expect(row.category_name).toBe('Transport');
+		await addRule(t.DB, 'grab', 'category', id('Food & drink'));
+		expect((await getRow(t.DB, row.id))!.category_name).toBe('Food & drink');
+		await saveCorrection(t.DB, row.id, { direction: 'debit', amount_minor: 900, currency: 'SGD', counterparty: 'GRAB RIDE', occurred_at: row.occurred_at, category_id: null, note: null, ignored: false });
+		expect((await getRow(t.DB, row.id))!.category_name).toBeNull();
+	});
+	it('applies an exclude rule even when an older category rule matches the name', async () => {
+		const t = await setup();
+		const food = (await listCategories(t.DB)).find((c) => c.name === 'Food & drink')!;
+		await addRule(t.DB, 'zz stall', 'category', food.id);
+		await addRule(t.DB, 'zz stall', 'ignore', null);
+		expect((await t.ingest({ id: 'f2', amount: '9.00', to: 'ZZ STALL' })).ignored).toBe(1);
+	});
+	it('keeps a row left out, and on its account, when the email is read again', async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'f3', amount: '9.00', to: 'KOPITIAM' });
+		await t.DB.prepare('UPDATE transactions SET ignored = 1 WHERE id = ?').bind(row.id).run();
+		await ingestEmail(t, { gmailId: 'f3', raw: email({ id: 'f3', amount: '9.00', to: 'KOPITIAM' }), reparse: true });
+		expect(await getRow(t.DB, row.id)).toMatchObject({ ignored: 1, account_id: row.account_id });
+	});
+	it('turns older card bill payments into transfers, but not confirmed ones', async () => {
+		const t = await setup();
+		await t.DB.prepare(`INSERT INTO accounts (id, last4, institution) VALUES (1, '1111', 'dbs')`).run();
+		await t.tx(1, 'debit', 'out', 30_000, 'UOB CARD CENTRE', '2026-11-05T04:00:00.000Z');
+		await t.tx(1, 'debit', 'out', 30_000, 'DBS CARDS', '2026-11-06T04:00:00.000Z');
+		await t.tx(1, 'debit', 'out', 900, 'CARDS N GIFTS', '2026-11-07T04:00:00.000Z');
+		await t.DB.prepare(`UPDATE transactions SET confirmed_at = 'x' WHERE parsed_counterparty = 'DBS CARDS'`).run();
+		expect(await markCardPayments(t.DB)).toBe(1);
+		expect((await searchLedger(t.DB, ANY)).map((r) => r.direction)).toEqual(['debit', 'debit', 'transfer']);
+		expect(await markCardPayments(t.DB)).toBe(0);
+	});
+	it('fills built-in categories for older alerts', async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'u3', amount: '4.00', to: 'NTUC FAIRPRICE' });
+		await t.DB.prepare('UPDATE transactions SET parsed_category_id = NULL, category_source = NULL WHERE id = ?').bind(row.id).run();
+		expect(await applyBuiltinCategories(t.DB)).toMatchObject({ filled: 1 });
+		expect((await getRow(t.DB, row.id))!.category_name).toBe('Groceries');
+	});
+	it('pairs a confirmed transfer out of the totals', async () => {
+		const t = await setup();
+		const a = await createManual(t.DB, { direction: 'debit', amount_minor: 5000, currency: 'SGD', counterparty: 'me', occurred_at: '2026-11-05T04:00:00.000Z', category_id: null, note: null, ignored: false });
+		const b = await createManual(t.DB, { direction: 'credit', amount_minor: 5000, currency: 'SGD', counterparty: 'me', occurred_at: '2026-11-05T04:01:00.000Z', category_id: null, note: null, ignored: false });
+		await confirmTransfer(t.DB, a, b);
+		expect(await monthSummary(t.DB, '2026-11')).toMatchObject([{ income: 0, spend: 0 }]);
+	});
+	it('backs up and deletes everything, linked accounts included', async () => {
+		const t = await setup();
+		await t.ingest({ id: 'w1', amount: '8.00', to: 'KOPITIAM', card: '1111' });
+		await t.ingest({ id: 'w2', amount: '8.00', to: 'KOPITIAM', card: '2222' });
+		const [x, y] = await listAllAccounts(t.DB);
+		await linkAccount(t.DB, y.id, x.id);
+		expect(JSON.parse(await exportAll(t.DB)).tables.transactions).toHaveLength(2);
+		let done = false;
+		for (let i = 0; i < 10 && !done; i++) done = (await wipeStep(t)).done;
+		expect(done).toBe(true);
+		expect(await searchLedger(t.DB, ANY)).toHaveLength(0);
+		expect(await listAllAccounts(t.DB)).toHaveLength(0);
+		expect((await listCategories(t.DB)).length).toBeGreaterThan(5);
+	});
+});

@@ -1,0 +1,268 @@
+@import 'tailwindcss';
+
+/* Surfaces are neutral in every theme. Theme colours arrive as CSS variables
+   on #app (see themeVars), one set for light and one for dark. */
+@theme {
+	--color-page: #f5f6f8;
+	--color-card: #ffffff;
+	--color-line: #eceef2;
+	--color-ink: #14161a;
+	--color-muted: #7d838e;
+	--color-faint: #b7bcc6;
+	--color-well: #f2f3f6;
+	--color-tile: #4b5060;
+	/* Brand kit: Instrument Sans for everything read or tapped, Fraunces for the few big moments. */
+	--font-sans: 'Instrument Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+	--font-display: 'Fraunces Variable', Georgia, serif;
+}
+
+/* One rule for the two faces: Fraunces names things (the logo, page titles, card titles);
+   Instrument Sans is for everything you read or tap, including every amount. */
+h1 {
+	font-family: var(--font-display);
+	font-weight: 800;
+	font-variation-settings:
+		'opsz' 144,
+		'SOFT' 50;
+	letter-spacing: -0.03em;
+}
+h2 {
+	font-family: var(--font-display);
+	font-weight: 700;
+	font-variation-settings:
+		'opsz' 48,
+		'SOFT' 50;
+	letter-spacing: -0.015em;
+	font-size: 1.0625rem;
+}
+/* A headline amount: plain, bold digits that are quick to read. */
+.figure {
+	font-weight: 700;
+	letter-spacing: -0.025em;
+}
+/* The dot on the wordmark and symbol: Trail Blue, Light Blue on dark. Never recoloured by a theme. */
+.brand-dot {
+	fill: light-dark(#3b5bff, #7f95ff);
+}
+
+#app {
+	--p1: var(--p1-l);
+	--p2: var(--p2-l);
+	--p1-ink: var(--p1-ink-l);
+	--p2-ink: var(--p2-ink-l);
+	--on-p1: var(--on-p1-l);
+	--on-p2: var(--on-p2-l);
+}
+
+/* Dark mode: chosen in Settings, or following the device when set to System.
+   The attribute sits on #app, and on <html> so overscroll matches. */
+:is(html, #app)[data-mode='dark'] {
+	color-scheme: dark;
+	--color-page: #0f1114;
+	--color-card: #181b20;
+	--color-line: #282c34;
+	--color-ink: #eceef2;
+	--color-muted: #939aa6;
+	--color-faint: #5f6672;
+	--color-well: #22262d;
+	--color-tile: #b9bfca;
+	--p1: var(--p1-d);
+	--p2: var(--p2-d);
+	--p1-ink: var(--p1-ink-d);
+	--p2-ink: var(--p2-ink-d);
+	--on-p1: var(--on-p1-d);
+	--on-p2: var(--on-p2-d);
+}
+@media (prefers-color-scheme: dark) {
+	:is(html, #app)[data-mode='system'] {
+		color-scheme: dark;
+		--color-page: #0f1114;
+		--color-card: #181b20;
+		--color-line: #282c34;
+		--color-ink: #eceef2;
+		--color-muted: #939aa6;
+		--color-faint: #5f6672;
+		--color-well: #22262d;
+		--color-tile: #b9bfca;
+		--p1: var(--p1-d);
+		--p2: var(--p2-d);
+		--p1-ink: var(--p1-ink-d);
+		--p2-ink: var(--p2-ink-d);
+		--on-p1: var(--on-p1-d);
+		--on-p2: var(--on-p2-d);
+	}
+}
+
+html {
+	-webkit-tap-highlight-color: transparent;
+	background: var(--color-page);
+}
+body {
+	@apply bg-page text-ink antialiased;
+	font-variant-numeric: tabular-nums;
+}
+#app {
+	color: var(--color-ink);
+}
+
+/* Component classes sit in the components layer so Tailwind utilities on the
+   same element (hidden, lg:hidden, pl-10 ...) still win. */
+@layer components {
+	.card {
+		@apply rounded-2xl border border-line bg-card;
+	}
+	.tint-1 {
+		background: color-mix(in srgb, var(--p1) 10%, var(--color-card));
+	}
+	.tint-2 {
+		background: color-mix(in srgb, var(--p2) 14%, var(--color-card));
+	}
+	.text-p1 {
+		color: var(--p1-ink);
+	}
+	.text-p2 {
+		color: var(--p2-ink);
+	}
+	.text-bad {
+		color: light-dark(#c62828, #ff8a80);
+	}
+	/* Budget states: over is red, close is amber, whatever the theme. */
+	.text-warn {
+		color: light-dark(#a35f00, #ffb74d);
+	}
+	.icon-tile {
+		@apply flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-well text-tile;
+	}
+	.field {
+		@apply mt-1 block w-full rounded-xl border border-line bg-card px-3 py-2.5 text-base outline-none;
+	}
+	.field:focus {
+		border-color: var(--p1);
+		box-shadow: 0 0 0 3px color-mix(in srgb, var(--p1) 18%, transparent);
+	}
+	.field-sm {
+		@apply block w-full rounded-lg border border-line bg-card px-2.5 py-1.5 text-sm outline-none;
+	}
+	.field-sm:focus {
+		border-color: var(--p1);
+	}
+	/* Inputs, selects and date pickers share one height, so a row of them lines up. */
+	.field {
+		height: 2.875rem;
+	}
+	.field-sm {
+		height: 2.125rem;
+	}
+	textarea.field {
+		height: auto;
+	}
+	select.field,
+	select.field-sm {
+		appearance: none;
+		-webkit-appearance: none;
+		text-overflow: ellipsis;
+		padding-right: 2rem;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+		background-repeat: no-repeat;
+		background-position: right 0.6rem center;
+		background-size: 1rem;
+	}
+	input[type='date'].field,
+	input[type='datetime-local'].field {
+		-webkit-appearance: none;
+		appearance: none;
+	}
+	input[type='datetime-local'].text-right,
+	input[type='date'].text-right {
+		display: flex;
+		justify-content: flex-end;
+	}
+	input[type='datetime-local'].text-right::-webkit-datetime-edit,
+	input[type='date'].text-right::-webkit-datetime-edit {
+		flex: 0 1 auto;
+		margin-left: auto;
+	}
+	input[type='datetime-local'].text-right::-webkit-date-and-time-value {
+		text-align: right;
+	}
+	.btn {
+		@apply inline-flex items-center justify-center rounded-xl px-4 py-3 font-semibold active:scale-[0.98] disabled:opacity-40;
+		background: var(--p2);
+		color: var(--on-p2);
+	}
+	.btn:disabled {
+		cursor: default;
+	}
+	.btn-ghost {
+		@apply inline-flex items-center justify-center rounded-xl border border-line bg-card px-4 py-3 font-medium active:scale-[0.98] disabled:opacity-50;
+	}
+	.btn-sm {
+		@apply rounded-lg px-3 py-1.5 text-sm;
+	}
+	.seg {
+		@apply flex rounded-full bg-well p-1 text-sm;
+	}
+	.seg > * {
+		@apply flex-1 cursor-pointer rounded-full px-3 py-1.5 text-center text-muted;
+	}
+	.seg > .on {
+		@apply bg-card font-semibold shadow-sm;
+		color: var(--p1-ink);
+	}
+	.cents {
+		@apply text-faint;
+	}
+	.bar {
+		@apply h-1.5 overflow-hidden rounded-full bg-well;
+	}
+	.bar > * {
+		@apply h-full rounded-full;
+	}
+	/* Shown while a page loads. It waits a moment first, so quick loads show nothing. */
+	.loading-bar {
+		position: fixed;
+		inset: 0 0 auto 0;
+		z-index: 50;
+		height: 3px;
+		background: var(--p2);
+		transform-origin: left;
+		animation: loading-bar 8s cubic-bezier(0.1, 0.7, 0.2, 1) 0.15s both;
+	}
+	@keyframes loading-bar {
+		from {
+			transform: scaleX(0);
+		}
+		to {
+			transform: scaleX(0.95);
+		}
+	}
+	/* Fold-away cards: the arrow turns when open, and the browser's own marker is hidden. */
+	.fold > summary::-webkit-details-marker {
+		display: none;
+	}
+	.fold[open] > summary .fold-mark {
+		transform: rotate(90deg);
+	}
+	.eyebrow {
+		@apply text-xs font-semibold tracking-wide text-muted uppercase;
+	}
+
+	/* Sidebar links (desktop). */
+	.side-link {
+		@apply flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium text-muted;
+	}
+	.side-link:hover {
+		@apply bg-well text-ink;
+	}
+	.side-link.on {
+		background: color-mix(in srgb, var(--p1) 10%, var(--color-card));
+		color: var(--p1-ink);
+		font-weight: 600;
+	}
+}
+
+/* Hide-amounts mode: every money figure carries .amt. */
+#app.hide-amounts .amt {
+	filter: blur(0.45em);
+	user-select: none;
+}

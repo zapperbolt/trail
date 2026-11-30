@@ -1,0 +1,64 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Personal Cloudflare account only. NO account_id on purpose: wrangler uses
+	// whichever account you are logged in to — run `npx wrangler whoami` first.
+	"name": "trail",
+	// Wrapper around the SvelteKit build that also handles inbound email.
+	"main": "worker/index.ts",
+	"compatibility_date": "2025-09-01",
+	"compatibility_flags": ["nodejs_compat"],
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".svelte-kit/cloudflare"
+	},
+	// The app lives at https://trail.gripe (same domain also receives the alerts).
+	"routes": [{ "pattern": "trail.gripe", "custom_domain": true }],
+	"workers_dev": false,
+	"preview_urls": false,
+	// DB is the first account's data and the directory of who has an account.
+	// DB1 to DB9 are one database per further person (src/lib/server/tenant.ts).
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "monion",
+			"database_id": "e243e7b8-9bf8-4c5d-aa32-79eddd46633b",
+			"migrations_dir": "migrations"
+		},
+		{ "binding": "DB1", "database_name": "trail-u1", "database_id": "e07cfc16-21d3-4b8f-8f60-48bd6812b900", "migrations_dir": "migrations" },
+		{ "binding": "DB2", "database_name": "trail-u2", "database_id": "56590e77-8645-417b-90ca-eb477cfc1a9a", "migrations_dir": "migrations" },
+		{ "binding": "DB3", "database_name": "trail-u3", "database_id": "f761a5c2-42d2-43de-802a-5bcb9bdaceb4", "migrations_dir": "migrations" },
+		{ "binding": "DB4", "database_name": "trail-u4", "database_id": "21d5eefd-7a02-453e-93f7-751a74c37707", "migrations_dir": "migrations" },
+		{ "binding": "DB5", "database_name": "trail-u5", "database_id": "0f5cdae9-4930-4b93-af83-354a08c07269", "migrations_dir": "migrations" },
+		{ "binding": "DB6", "database_name": "trail-u6", "database_id": "84fbff83-d861-4217-a073-88727bf17ac0", "migrations_dir": "migrations" },
+		{ "binding": "DB7", "database_name": "trail-u7", "database_id": "4852c9b0-c7a3-460c-8591-271880967a4c", "migrations_dir": "migrations" },
+		{ "binding": "DB8", "database_name": "trail-u8", "database_id": "58462a51-c9d7-4135-a92b-7ffad797eaf8", "migrations_dir": "migrations" },
+		{ "binding": "DB9", "database_name": "trail-u9", "database_id": "c6b2dead-1047-456a-8d6a-efe2bb6bb071", "migrations_dir": "migrations" }
+	],
+	"kv_namespaces": [
+		{
+			// Raw email bodies (purged after confirmation) + login lockout counters.
+			// Created 2026-11-19 on the personal account
+			"binding": "RAW",
+			"id": "6407c1ea93bb46fda9adab6c2b3b2d61"
+		}
+	],
+	"ai": { "binding": "AI" },
+	// Sends the weekly summary and budget nudges to the owner. It can only reach
+	// addresses verified under Email Routing on this account.
+	"send_email": [{ "name": "MAIL" }],
+	// Every hour. Each person gets one hour of the night, from 03:00 Singapore time:
+	// purge raw email bodies past their retention, send their emails, and on Sundays
+	// write the weekly backup.
+	"triggers": { "crons": ["0 * * * *"] },
+	// Weekly backups go to KV (the last 8 are kept) until an R2 bucket is bound.
+	// To use R2: `npx wrangler r2 bucket create trail-backups`,
+	// then uncomment this block and deploy.
+	// "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "trail-backups" }],
+	// INBOX_ADDRESS, the private address Gmail forwards the host's bank alerts to,
+	// is a secret: `npx wrangler secret put INBOX_ADDRESS`. Its domain is also the
+	// site's address and where Trail sends email from.
+	// Never persist logs that could contain bank data.
+	"observability": {
+		"logs": { "enabled": true, "persist": false }
+	}
+}

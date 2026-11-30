@@ -1,0 +1,408 @@
+From: "ibanking.alert@dbs.com" <ibanking.alert@dbs.com>
+To: owner@example.com
+Subject: digibank Alert - Successful NETS Scan & Pay
+Date: Mon, 09 Mar 2026 04:15:10 +0000
+Message-ID: <fixture-nets-scan-pay@example.com>
+Content-Type: multipart/mixed; boundary="===============4988314615383919624=="
+
+--===============4988314615383919624==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+Content-Disposition: inline
+MIME-Version: 1.0
+
+
+<!DOCTYPE html>
+<html lang=3D"en" xmlns=3D"https://example.com/" xmlns:v=3D"urn:schemas-micro=
+soft-com:vml" xmlns:o=3D"urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset=3D"utf-8">
+
+<meta name=3D"viewport" content=3D"width=3Ddevice-width">
+
+<meta http-equiv=3D"X-UA-Compatible" content=3D"IE=3Dedge">
+
+<meta name=3D"x-apple-disable-message-reformatting">
+
+<meta name=3D"format-detection" content=3D"telephone=3Dno,address=3Dno,email=
+=3Dno,date=3Dno,url=3Dno">
+
+<meta name=3D"color-scheme" content=3D"light">
+<meta name=3D"supported-color-schemes" content=3D"light">
+<title>digibank alert</title>
+
+<style>
+/* What it does: Tells the email client that only light styles are provided b=
+ut the client can transform them to dark. A duplicate of meta color-scheme me=
+ta tag above. */
+
+
+
+:root {
+	color-scheme: light;
+	supported-color-schemes: light;
+}
+/* What it does: Remove spaces around the email design added by some email cl=
+ients. */
+        /* Beware: It can remove the padding / margin and add a background co=
+lor to the compose a reply window. */
+html, body {
+	margin: 0 auto !important;
+	padding: 0 !important;
+	height: 100% !important;
+	width: 100% !important;
+}
+/* What it does: Stops email clients resizing small text. */
+* {
+	-ms-text-size-adjust: 100%;
+	-webkit-text-size-adjust: 100%;
+}
+/* What it does: Centers email on Android 4.4 */
+div[style*=3D"margin: 16px 0"] {
+	margin: 0 !important;
+}
+/* What it does: forces Samsung Android mail clients to use the entire viewpo=
+rt */
+#MessageViewBody, #MessageWebViewDiv {
+	width: 100% !important;
+}
+/* What it does: Stops Outlook from adding extra spacing to tables. */
+table, td {
+	mso-table-lspace: 0pt !important;
+	mso-table-rspace: 0pt !important;
+}
+/* What it does: Replaces default bold style. */
+th {
+	font-weight: normal;
+}
+/* What it does: Fixes webkit padding issue. */
+table {
+	border-spacing: 0 !important;
+	border-collapse: collapse !important;
+	table-layout: fixed !important;
+	margin: 0 auto !important;
+}
+/* What it does: Prevents Windows 10 Mail from underlining links despite inli=
+ne CSS. Styles for underlined links should be inline. */
+a {
+	text-decoration: none;
+}
+/* What it does: Uses a better rendering method when resizing images in IE. */
+img {
+	-ms-interpolation-mode: bicubic;
+	image-rendering: crisp-edges;
+}
+/* What it does: Prevents Gmail from changing the text color in conversation =
+threads. */
+.im {
+	color: inherit !important;
+}
+/* What it does: Prevents Gmail from displaying a download button on large, n=
+on-linked images. */
+.a6S {
+	display: none !important;
+	opacity: 0.01 !important;
+}
+/* If the above doesn't work, add a .g-img class to any image in question. */
+img.g-img + div {
+	display: none !important;
+}
+
+        /* What it does: Removes right gutter in Gmail iOS app: https://examp=
+le.com/  */
+        /* Create one of these media queries for each additional viewport siz=
+e you'd like to fix */
+
+        /* iPhone 4, 4S, 5, 5S, 5C, and 5SE */
+        @media only screen and (min-device-width: 320px) and (max-device-widt=
+h: 374px) {
+u ~ div .email-container {
+	min-width: 320px !important;
+}
+}
+        /* iPhone 6, 6S, 7, 8, and X */
+        @media only screen and (min-device-width: 375px) and (max-device-widt=
+h: 413px) {
+u ~ div .email-container {
+	min-width: 375px !important;
+}
+}
+        /* iPhone 6+, 7+, and 8+ */
+        @media only screen and (min-device-width: 414px) {
+u ~ div .email-container {
+	min-width: 414px !important;
+}
+}
+</style>
+
+
+
+<style>
+body .deviceWidth {
+	width: 100%;
+}
+body .redbutton {
+	width: 80%;
+	height: 40px !important;
+	font-size: 20px !important;
+	font-weight: normal !important;
+}
+body .redbuttonWrapper {
+	width: 100%;
+	padding: 10px 0px !important;
+}
+/* What it does: Hover styles for buttons */
+.button-td,  .button-a,  .button-black {
+	transition: all 100ms ease-in;
+}
+.button-td-primary:hover,  .button-a-primary:hover,  .button-a-black:hover {
+	background: #b70000 !important;
+	border-color: #b70000 !important;
+}
+.button-a-black:hover {
+	background: #191919 !important;
+	border-color: #191919 !important;
+}
+
+        /* Media Queries */
+        @media screen and (max-width: 600px) {
+.email-container {
+	width: 100% !important;
+	margin: auto !important;
+}
+/* What it does: Forces table cells into full-width rows. */
+.stack-column,  .stack-column-center {
+	display: block !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	direction: ltr !important;
+}
+/* And center justify these ones. */
+.stack-column-center {
+	text-align: center !important;
+}
+/* What it does: Generic utility class for centering. Useful for images, butt=
+ons, and nested tables. */
+.center-on-narrow {
+	text-align: center !important;
+	display: block !important;
+	margin-left: auto !important;
+	margin-right: auto !important;
+	float: none !important;
+}
+table.center-on-narrow {
+	display: inline-block !important;
+}
+/* What it does: Adjust typography on small screens to improve readability */
+.email-container p {
+	font-size: 15px !important;
+	line-height: 20px !important;
+}
+.email-container p.small {
+	font-size: 12px !important;
+	line-height: 18px !important
+}
+.mob a {
+	font-size: 12px !important;
+}
+.col-mob {
+	padding-left: 25px !important;
+	padding-right: 25px !important;
+}
+h1, h2, p.mob-span, .mob-span {
+	font-size: 23px !important;
+	line-height: 28px !important
+}
+.even-col-mob {
+	padding-left: 15px !important;
+	padding-right: 15px !important;
+}
+.img-mob {
+	max-width: 100% !important
+}
+.img-right-mob {
+	height: auto !important
+}
+.mob-pad-no {
+	padding: 0 !important;
+}
+.mob-side-pad {
+	padding-left: 5px !important;
+	padding-right: 5px !important;
+}
+.mob-hide {
+	display: none !important
+}
+.mob-pad-bottom {
+	padding-bottom: 10px !important
+}
+.table-style {
+	font-size: 13px !important;
+	line-height: 18px !important
+}
+.col-mob-grid {
+	padding-left: 15px !important;
+	padding-right: 15px !important;
+}
+.height-auto {
+	height: auto !important;
+}
+}
+</style>
+
+
+</head>
+
+<body id=3D"body" width=3D"100%" style=3D"margin: 0; padding: 0 !important; m=
+so-line-height-rule: exactly; background-color: #ffffff;">
+<center role=3D"article" aria-roledescription=3D"email" lang=3D"en" style=3D"=
+width: 100%; background-color: #ffffff;">
+=20
+
+=20
+
+=20
+
+<div style=3D"display: none; font-size: 1px; line-height: 1px; max-height: 0p=
+x; max-width: 0px; opacity: 0; overflow: hidden; mso-hide: all; font-family: =
+Arial, sans-serif;"> &zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&n=
+bsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&=
+zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;=
+&nbsp; </div>
+=20
+
+
+<table align=3D"center" role=3D"presentation" cellspacing=3D"0" cellpadding=
+=3D"0" width=3D"600" style=3D"margin: auto; border: 1px solid #ececec" class=
+=3D"email-container">
+
+
+<tr>
+        <td style=3D"padding: 10px 0;"><table role=3D"presentation" cellspaci=
+ng=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%">
+            <tbody>
+              <tr>
+                <td valign=3D"top" width=3D"50%"><table role=3D"presentation"=
+ cellspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%">
+                    <tbody>
+                      <tr>
+                        <td style=3D"padding: 10px 0px; text-align: left;"><i=
+mg src=3D"https://example.com/" width=3D"195" height=3D"74" alt=3D"DBS | Live=
+ more, Bank less" border=3D"0" style=3D"height: auto; background: transparent=
+; width: 100%; max-width: 195px;" /></td>
+                      </tr>
+                    </tbody>
+                  </table></td>
+                =20
+                <td valign=3D"middle" width=3D"50%"><table role=3D"presentati=
+on" cellspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%">
+                    <tbody>
+                      <tr>
+                        <td class=3D"mob" style=3D"color: #000000; font-famil=
+y: Arial, sans-serif; font-size: 15px; line-height: 15px; padding: 10px 20px;=
+ text-align: right;">&nbsp;</td>
+                      </tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+            </tbody>
+          </table></td>
+      </tr>
+=20
+
+
+
+
+<tr>
+  <td style=3D"background-color: #ffffff;"><table role=3D"presentation" cells=
+pacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%">
+      <tr>
+        <td class=3D"col-mob" style=3D"padding: 30px 30px 15px; font-size: 15=
+px; line-height: 20px; font-family: Arial, sans-serif; color: #000000; text-a=
+lign: left;"><p style=3D"margin: 0 0 15px">
+		Transaction Ref: 100000000000001<br /><br /><br />
+
+		Dear Customer,<br /><br />
+
+		Your NETS Scan & Pay transaction on 09 Mar 12:15 SGT was successful.<br />
+	=09
+		<table width=3D"100%" border=3D"0" cellpadding=3D"0" cellspacing=3D"0" styl=
+e=3D"background-color:#FFFFFF; ">
+        <tbody>
+		<tr>
+          <td style=3D"border-right:solid 2px #ffffff; border-bottom:solid 2p=
+x #ffffff;"><strong>Date & Time: </strong>09 Mar 12:15 SGT</td>
+        </tr>
+	=09
+		<tr>
+          <td style=3D"border-right:solid 2px #ffffff; border-bottom:solid 2p=
+x #ffffff; "><strong>Amount: </strong>S$4.20</td>
+        </tr>
+	=09
+		<tr>
+          <td style=3D"border-right:solid 2px #ffffff; border-bottom:solid 2p=
+x #ffffff; "><strong>From: </strong>DBS/POSB Account ending 1234</td>
+        </tr>
+			<tr>
+          <td style=3D"border-right:solid 2px #ffffff; border-bottom:solid 2p=
+x #ffffff; "><strong>To: </strong>EXAMPLE DRINKS </td>
+        </tr>
+	=09
+	=09
+		</tbody>
+	</table>
+<br />
+
+If unauthorised, call DBS hotline. To view transaction, please login to Digib=
+ank.
+
+
+<br /><br />
+
+		Thank you for banking with us.<br /><br />
+		Yours faithfully<br />
+DBS Bank Ltd
+
+</p></td>
+      </tr>
+    </table></td>
+</tr>
+=20
+
+
+
+<tr>
+  <td class=3D"col-mob" style=3D"padding: 0 30px 0;"><img src=3D"https://exam=
+ple.com/" width=3D"540" height=3D"1" alt=3D"" border=3D"0" style=3D"width: 10=
+0%; max-width: 540px; height: 1px; background: transparent; display: block;">=
+</td>
+</tr>
+=20
+
+
+ <tr>
+        <td style=3D"background-color: #ffffff;"><table role=3D"presentation"=
+ cellspacing=3D"0" cellpadding=3D"0" border=3D"0" width=3D"100%">
+            <tbody>
+              <tr>
+                <td class=3D"col-mob" style=3D"padding: 20px 30px 35px; font-=
+family: Arial, sans-serif; font-size: 13px; line-height: 20px; color: #59646d=
+; text-align: center;"><p style=3D"margin: 0;" class=3D"small">This is an aut=
+o-generated message. Please do not reply to this email. <br />
+                    For enquiries, visit our DBS Help & Support Page<br />
+                    or chat with us on DBS Digibot on our official DBS websit=
+e. <br />
+                    <br />
+                    DBS Bank Ltd Co. Reg. No.: 196800306E June 2023</p></td>
+              </tr>
+            </tbody>
+          </table></td>
+      </tr>
+=20
+
+
+</center>
+</body>
+</html>
+
+--===============4988314615383919624==--
