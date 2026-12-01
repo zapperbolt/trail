@@ -18,16 +18,13 @@ import {
 import {
 	budgetLevel,
 	comparisonRanges,
-	dayAllowance,
 	detectRecurring,
 	withManual,
 	withMarked,
 	forecastSpend,
 	monthProgress,
-	safeToSpend,
 	todayRange,
-	upcoming,
-	usualDay
+	upcoming
 } from '$lib/server/insights';
 import type { PageServerLoad } from './$types';
 
@@ -79,13 +76,7 @@ export const load: PageServerLoad = async ({ url, platform }) => {
 	return {
 		setup,
 		// Today and the week ahead only make sense on the current month.
-		today: isNow
-			? {
-					spent: spentToday,
-					allowance: budget ? dayAllowance(budget, spent, spentToday, progress) : null,
-					usual: usualDay(spent, spentToday, progress)
-				}
-			: null,
+		today: isNow ? { spent: spentToday } : null,
 		comingUp: isNow
 			? upcoming(recurring, now, 7)
 					.slice(0, 4)
@@ -104,8 +95,7 @@ export const load: PageServerLoad = async ({ url, platform }) => {
 			state: progress.state,
 			forecast: forecastSpend(spent, progress),
 			budget,
-			level: budget ? budgetLevel(spent, budget) : null,
-			safe: budget ? safeToSpend(budget, spent, progress) : null
+			level: budget ? budgetLevel(spent, budget) : null
 		}
 	};
 };

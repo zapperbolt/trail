@@ -19,7 +19,6 @@
 	const change = $derived(data.prevSpend > 0 && spent > 0 ? Math.round(((spent - data.prevSpend) / data.prevSpend) * 100) : null);
 	const pace = $derived(data.pace);
 	const today = $derived(data.today);
-	const dayPct = $derived(today?.allowance && today.allowance.allowance > 0 ? Math.min(100, (today.spent / today.allowance.allowance) * 100) : 0);
 	const due = (n: number) => (n === 0 ? 'about now' : n === 1 ? 'tomorrow' : `in ${n} days`);
 	const barColour = $derived(levelFill(pace.level?.level));
 </script>
@@ -111,20 +110,7 @@
 					<h2 class="font-semibold">Today</h2>
 					<span class="amt text-lg font-semibold">{money(today.spent, 'SGD')}</span>
 				</div>
-				{#if today.allowance && today.allowance.allowance === 0}
-					<p class="text-bad mt-1 text-sm font-medium">This month's budget is used up, so nothing is left for today.</p>
-				{:else if today.allowance}
-					<div class="bar mt-2.5"><div style="width:{dayPct}%;background:{levelFill(today.allowance.left < 0 ? 'over' : null)}"></div></div>
-					<p class="mt-2 text-sm {today.allowance.left < 0 ? 'text-bad font-medium' : 'text-muted'}">
-						{#if today.allowance.left < 0}
-							<span class="amt">{money(-today.allowance.left, 'SGD')}</span> over today's <span class="amt">{money(today.allowance.allowance, 'SGD')}</span>.
-						{:else}
-							<span class="amt">{money(today.allowance.left, 'SGD')}</span> left of today's <span class="amt">{money(today.allowance.allowance, 'SGD')}</span>.
-						{/if}
-					</p>
-				{:else if today.usual !== null}
-					<p class="mt-1 text-sm text-muted">A usual day this month is <span class="amt">{money(today.usual, 'SGD')}</span>.</p>
-				{:else if today.spent === 0}
+				{#if today.spent === 0}
 					<p class="mt-1 text-sm text-muted">Nothing spent yet today.</p>
 				{/if}
 			</section>
@@ -142,7 +128,7 @@
 				{:else if pace.level.level === 'warn'}
 					<p class="text-warn mt-2 text-sm font-medium">{pace.level.pct}% of the budget is used.</p>
 				{/if}
-				{#if pace.safe !== null}
+				{#if pace.state === 'current'}
 					<p class="mt-2 text-sm text-muted">On track for <span class="amt font-medium {pace.forecast > pace.budget ? 'text-warn' : ''}">{money(pace.forecast, 'SGD')}</span></p>
 				{/if}
 			</a>
@@ -151,7 +137,7 @@
 				<span class="icon-tile"><Icon name="target" size={18} /></span>
 				<span class="flex-1">
 					<span class="block font-semibold">On track for <span class="amt">{money(pace.forecast, 'SGD')}</span></span>
-					<span class="block text-xs text-muted">Set a monthly budget to see what's safe to spend</span>
+					<span class="block text-xs text-muted">Set a monthly budget to see what's left</span>
 				</span>
 				<Icon name="right" size={18} class="text-muted" />
 			</a>

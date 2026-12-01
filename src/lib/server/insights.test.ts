@@ -3,7 +3,6 @@ import {
 	budgetLevel,
 	buildInsights,
 	csvCell,
-	dayAllowance,
 	detectRecurring,
 	dismissedSet,
 	findDoubleCharges,
@@ -11,13 +10,11 @@ import {
 	forecastSpend,
 	merchantKey,
 	monthProgress,
-	safeToSpend,
 	suggestRefunds,
 	suggestTransfers,
 	toCsv,
 	todayRange,
 	upcoming,
-	usualDay,
 	type Charge,
 	type MatchRow
 } from './insights';
@@ -51,20 +48,13 @@ describe('monthProgress', () => {
 	});
 });
 
-describe('forecast and safe to spend', () => {
+describe('forecast', () => {
 	const p = monthProgress('2026-11', NOW);
 	it('projects the run rate to month end', () => {
 		expect(forecastSpend(60_000, p)).toBe(150_000);
 	});
 	it('leaves a past month as it is', () => {
 		expect(forecastSpend(60_000, monthProgress('2026-10', NOW))).toBe(60_000);
-	});
-	it('spreads what is left over the remaining days', () => {
-		expect(safeToSpend(100_000, 43_000, p)).toBe(3000);
-	});
-	it('never goes negative, and is empty outside the current month', () => {
-		expect(safeToSpend(100_000, 120_000, p)).toBe(0);
-		expect(safeToSpend(100_000, 0, monthProgress('2026-10', NOW))).toBeNull();
 	});
 });
 
@@ -229,16 +219,6 @@ describe('today', () => {
 	const p = monthProgress('2026-11', NOW);
 	it('uses Singapore midnight as the start of the day', () => {
 		expect(todayRange(NOW)).toEqual({ start: '2026-11-11T16:00:00.000Z', end: '2026-11-12T16:00:00.000Z' });
-	});
-	it('sets the allowance from what was left this morning', () => {
-		// 100,000 budget, 43,000 spent of which 5,000 today, 19 days left.
-		expect(dayAllowance(100_000, 43_000, 5_000, p)).toEqual({ allowance: 3263, left: -1737 });
-		expect(dayAllowance(100_000, 38_000, 0, p)).toEqual({ allowance: 3263, left: 3263 });
-		expect(dayAllowance(100_000, 0, 0, monthProgress('2026-10', NOW))).toBeNull();
-	});
-	it('gives a usual day once there are a few days to go on', () => {
-		expect(usualDay(38_500, 5_500, p)).toBe(3000);
-		expect(usualDay(5000, 0, monthProgress('2026-11', new Date('2026-11-02T02:00:00Z')))).toBeNull();
 	});
 });
 

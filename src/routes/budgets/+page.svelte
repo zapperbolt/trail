@@ -25,16 +25,10 @@
 				<p class="text-sm text-muted">of <span class="amt">{money(data.overall, 'SGD')}</span> · {data.level.pct}% used</p>
 				<div class="bar mt-3 h-2.5"><div style="width:{Math.min(100, data.level.pct)}%;background:{colour(data.level.level)}"></div></div>
 				<div class="mt-4 grid grid-cols-2 gap-2">
-					<div class="rounded-xl bg-well p-3">
+					<div class="col-span-2 rounded-xl bg-well p-3">
 						<p class="text-xs text-muted">{left >= 0 ? 'Left' : 'Over by'}</p>
 						<p class="amt mt-0.5 font-semibold {left < 0 ? 'text-bad' : ''}">{money(Math.abs(left), 'SGD')}</p>
 					</div>
-					{#if data.safe !== null}
-						<div class="rounded-xl bg-well p-3">
-							<p class="text-xs text-muted">Safe to spend today</p>
-							<p class="amt mt-0.5 font-semibold">{money(data.safe, 'SGD')}</p>
-						</div>
-					{/if}
 					{#if data.state === 'current'}
 						<div class="col-span-2 rounded-xl bg-well p-3">
 							<p class="text-xs text-muted">On track for, by month end</p>
@@ -47,7 +41,7 @@
 				</div>
 			{:else}
 				<p class="mt-1 text-sm text-muted">
-					Set one number for the month to see what's left, what's safe to spend today and where the month is heading.
+					Set one number for the month to see what's left and where the month is heading.
 				</p>
 				{#if data.state === 'current'}
 					<p class="mt-3 text-sm">On track for <span class="amt font-semibold">{money(data.forecast, 'SGD')}</span> this month.</p>

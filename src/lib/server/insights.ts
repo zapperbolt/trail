@@ -6,7 +6,7 @@ import { monthRange, shiftMonth } from './ledger';
 const DAY = 86_400_000;
 const SGT = 8 * 3_600_000;
 
-// ---- Month progress, forecast and safe-to-spend ----
+// ---- Month progress and forecast ----
 
 export interface MonthProgress {
 	daysInMonth: number;
@@ -33,12 +33,6 @@ export function monthProgress(month: string, now = new Date()): MonthProgress {
 export function forecastSpend(spent: number, p: MonthProgress): number {
 	if (p.state !== 'current' || p.elapsed === 0) return spent;
 	return Math.round((spent / p.elapsed) * p.daysInMonth);
-}
-
-/** What can be spent per day, today included, and still land on the budget. */
-export function safeToSpend(budget: number, spent: number, p: MonthProgress): number | null {
-	if (p.state !== 'current' || p.remaining === 0) return null;
-	return Math.max(0, Math.floor((budget - spent) / p.remaining));
 }
 
 export type BudgetLevel = 'ok' | 'half' | 'warn' | 'over';
@@ -302,22 +296,6 @@ export function balanceSeries(totalNow: number, nets: { day: string; net: number
 }
 
 // ---- Today ----
-
-/**
- * Today against a daily allowance: what is left of the budget this morning,
- * spread over the days that remain. `left` goes negative once today is over.
- */
-export function dayAllowance(budget: number, spentThisMonth: number, spentToday: number, p: MonthProgress) {
-	if (p.state !== 'current' || p.remaining === 0) return null;
-	const allowance = Math.max(0, Math.floor((budget - (spentThisMonth - spentToday)) / p.remaining));
-	return { allowance, left: allowance - spentToday };
-}
-
-/** Average spend per day on the days of this month before today. */
-export function usualDay(spentThisMonth: number, spentToday: number, p: MonthProgress): number | null {
-	if (p.state !== 'current' || p.elapsed < 4) return null;
-	return Math.round((spentThisMonth - spentToday) / (p.elapsed - 1));
-}
 
 /** Start and end instants of the Singapore day containing `now`. */
 export function todayRange(now = new Date()): { start: string; end: string } {

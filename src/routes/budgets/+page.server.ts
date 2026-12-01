@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { budgetLevel, forecastSpend, goalPace, monthProgress, safeToSpend } from '$lib/server/insights';
+import { budgetLevel, forecastSpend, goalPace, monthProgress } from '$lib/server/insights';
 import { addGoal, addToGoal, deleteGoal, listGoals } from '$lib/server/ledger';
 import {
 	categoryTotals,
@@ -47,7 +47,6 @@ export const load: PageServerLoad = async ({ url, platform }) => {
 		spent,
 		overall,
 		level: overall ? budgetLevel(spent, overall) : null,
-		safe: overall ? safeToSpend(overall, spent, progress) : null,
 		forecast: forecastSpend(spent, progress),
 		rows,
 		allocated: budgets.reduce((s, b) => s + b.amount_minor, 0)

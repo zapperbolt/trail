@@ -31,7 +31,7 @@ Phone or computer ──sign in──▶ Home · Activity · Calendar · Insight
 **Money in and out**
 
 - **Home:** spent this month, income, other money in, an estimate of what you have, today's
-  spending against a daily allowance, and repeating charges due soon.
+  spending, and repeating charges due soon.
 - **Activity:** search by merchant or note, filter by category, account, amount and dates, and
   download the result as CSV.
 - **Calendar:** spending for each day of the month.
@@ -73,8 +73,8 @@ Phone or computer ──sign in──▶ Home · Activity · Calendar · Insight
   weekend or Singapore public holiday (`src/lib/payday.ts` holds the holidays for 2024 to 2027;
   add each new year's list when the Ministry of Manpower publishes it). Spending, budgets, the
   calendar and emails all follow it.
-- **Budgets:** one monthly number and optional per-category budgets, a "safe to spend today"
-  figure, a month-end forecast and savings goals.
+- **Budgets:** one monthly number and optional per-category budgets, a month-end
+  forecast and savings goals.
 - **Insights:** a six-month trend of money in against spending, a comparison with the same point
   last month, plain-language notes, top merchants, when you spend and small spends.
 - **Subscriptions:** every repeating charge with its next date, monthly and yearly cost and price
