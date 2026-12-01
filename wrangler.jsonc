@@ -16,7 +16,8 @@
 	"workers_dev": false,
 	"preview_urls": false,
 	// DB is the first account's data and the directory of who has an account.
-	// DB1 to DB9 are one database per further person (src/lib/server/tenant.ts).
+	// DB1 to DB8 are one database per further person (src/lib/server/tenant.ts).
+	// trail-u9 was freed on 2026-11-30 so Alfred (alfred.trail.gripe) could have its own D1 on the free plan.
 	"d1_databases": [
 		{
 			"binding": "DB",
@@ -31,8 +32,7 @@
 		{ "binding": "DB5", "database_name": "trail-u5", "database_id": "0f5cdae9-4930-4b93-af83-354a08c07269", "migrations_dir": "migrations" },
 		{ "binding": "DB6", "database_name": "trail-u6", "database_id": "84fbff83-d861-4217-a073-88727bf17ac0", "migrations_dir": "migrations" },
 		{ "binding": "DB7", "database_name": "trail-u7", "database_id": "4852c9b0-c7a3-460c-8591-271880967a4c", "migrations_dir": "migrations" },
-		{ "binding": "DB8", "database_name": "trail-u8", "database_id": "58462a51-c9d7-4135-a92b-7ffad797eaf8", "migrations_dir": "migrations" },
-		{ "binding": "DB9", "database_name": "trail-u9", "database_id": "c6b2dead-1047-456a-8d6a-efe2bb6bb071", "migrations_dir": "migrations" }
+		{ "binding": "DB8", "database_name": "trail-u8", "database_id": "58462a51-c9d7-4135-a92b-7ffad797eaf8", "migrations_dir": "migrations" }
 	],
 	"kv_namespaces": [
 		{
