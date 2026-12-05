@@ -11,12 +11,12 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "vitest run",
-		"db:migrate:local": "wrangler d1 migrations apply monion --local",
 		"cf:dev": "npm run build && wrangler dev",
-		"db:migrate:all": "for d in monion trail-u1 trail-u2 trail-u3 trail-u4 trail-u5 trail-u6 trail-u7 trail-u8; do wrangler d1 migrations apply $d --remote || exit 1; done"
+		"db:migrate": "node scripts/pg-migrate.mjs"
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^5.20261119.1",
+		"@electric-sql/pglite": "^0.6.1",
 		"@fontsource-variable/fraunces": "^5.3.0",
 		"@fontsource-variable/instrument-sans": "^5.3.0",
 		"@sveltejs/adapter-cloudflare": "^7.2.10",
@@ -24,6 +24,7 @@
 		"@sveltejs/vite-plugin-svelte": "^6.2.1",
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/html-to-text": "^9.0.4",
+		"pg": "^8.16.3",
 		"svelte": "^5.43.8",
 		"svelte-check": "^4.3.4",
 		"tailwindcss": "^4.3.5",
