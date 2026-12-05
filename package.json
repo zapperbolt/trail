@@ -33,6 +33,7 @@
 		"wrangler": "^4.165.0"
 	},
 	"dependencies": {
+		"@neondatabase/serverless": "^1.2.2",
 		"html-to-text": "^9.0.5",
 		"postal-mime": "^2.7.6",
 		"unpdf": "^2.2.1"
