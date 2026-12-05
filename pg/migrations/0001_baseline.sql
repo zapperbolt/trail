@@ -332,6 +332,15 @@ BEGIN
 END
 $$;
 GRANT USAGE ON SCHEMA public TO trail_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO trail_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO trail_app;
+-- Named tables only: never schema_migrations or anything else in the schema.
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+	users, invites, login_codes, passkeys,
+	raw_emails, accounts, categories, rules, transactions, settings, budgets,
+	splits, dismissed_matches, hidden_recurring, manual_recurring, goals,
+	ledger, ledger_parts
+	TO trail_app;
+GRANT USAGE, SELECT ON
+	users_id_seq, raw_emails_id_seq, accounts_id_seq, categories_id_seq, rules_id_seq,
+	transactions_id_seq, splits_id_seq, manual_recurring_id_seq, goals_id_seq
+	TO trail_app;
 GRANT EXECUTE ON FUNCTION app_user(), seed_user(), sg_day(text), sg_month(text) TO trail_app;

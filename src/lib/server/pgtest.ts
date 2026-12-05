@@ -6,8 +6,10 @@ import { pgDb, type Exec, type PgResult } from './pg';
 
 const DIR = 'pg/migrations';
 
-export async function pgTestDb(): Promise<{ exec: Exec; directory: D1Database; forUser(id: number): D1Database }> {
+/** `before` is SQL run as the superuser ahead of the migrations, as pg-migrate creates schema_migrations first. */
+export async function pgTestDb(before?: string): Promise<{ exec: Exec; directory: D1Database; forUser(id: number): D1Database }> {
 	const pg = await PGlite.create();
+	if (before) await pg.exec(before);
 	// Migrations run as the superuser, like the migrate script does against Neon.
 	for (const f of readdirSync(DIR).filter((f) => f.endsWith('.sql')).sort()) await pg.exec(readFileSync(`${DIR}/${f}`, 'utf8'));
 
