@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { pgTestDb } from './pgtest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { closeTestDbs, pgTestDb } from './pgtest';
+
+afterEach(closeTestDbs);
 
 let t: Awaited<ReturnType<typeof pgTestDb>>;
 beforeEach(async () => {
