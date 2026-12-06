@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { totals } from './balances';
 import {
 	accountActivity,
@@ -13,14 +13,18 @@ import {
 	setCategoryType,
 	addCategory
 } from './ledger';
+import { closeTestDbs } from './pgtest';
 import { testDb } from './testdb';
+
+afterEach(closeTestDbs);
 
 // Every value below is made up.
 const NOV = { start: '2026-10-31T16:00:00.000Z', end: '2026-11-30T16:00:00.000Z' };
 
 async function setup() {
-	const DB = testDb();
-	await DB.prepare(`INSERT INTO accounts (id, last4, institution) VALUES (1, '1111', 'dbs'), (2, '2222', 'trust')`).run();
+	const DB = await testDb();
+	// Ids 1 and 2, given by the identity column (an explicit id would leave the sequence behind).
+	await DB.prepare(`INSERT INTO accounts (last4, institution) VALUES ('1111', 'dbs'), ('2222', 'trust')`).run();
 	const cat = async (name: string) => (await listCategories(DB)).find((c) => c.name === name)!.id;
 	/** A row from the parser, then the same "file it" step ingest runs for money in. */
 	const tx = async (direction: string, amount: number, category: string | null, at = '2026-11-10T04:00:00.000Z', account = 1) => {
@@ -131,7 +135,7 @@ describe('cards', () => {
 		const t = await setup();
 		const { addCard, removeCard, renameAccount, accountChoices, getRow, saveCorrection } = await import('./ledger');
 		// Alerts already made an entry for the card's number, and it was given a name.
-		await t.DB.prepare(`INSERT INTO accounts (id, last4, institution, nickname) VALUES (3, '2743', 'dbs', 'Same name')`).run();
+		await t.DB.prepare(`INSERT INTO accounts (last4, institution, nickname) VALUES ('2743', 'dbs', 'Same name')`).run();
 		await t.tx('debit', 900, 'Food & drink', '2026-11-10T04:00:00.000Z', 3);
 		expect(await addCard(t.DB, 1, '2743')).toBe(true);
 		expect(await addCard(t.DB, 1, '1111')).toBe(false); // the account's own number

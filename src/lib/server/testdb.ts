@@ -1,44 +1,17 @@
-// Test helper: an in-memory database with every migration applied, behind the
-// small part of the D1 API the app uses. Only imported by tests.
-import { readdirSync, readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+// Test helper: a fresh in-memory Postgres with one seeded person (id 1), behind
+// the D1 API the app uses. Only imported by tests.
+import { pgTestDb } from './pgtest';
 
-type Value = string | number | null;
-
-class Statement {
-	constructor(
-		private db: DatabaseSync,
-		private sql: string,
-		private args: Value[] = []
-	) {}
-	bind(...args: unknown[]) {
-		return new Statement(this.db, this.sql, args.map((a) => (a === undefined ? null : (a as Value))));
-	}
-	async first<T>(): Promise<T | null> {
-		const row = this.db.prepare(this.sql).get(...this.args);
-		return row ? ({ ...row } as T) : null;
-	}
-	async all<T>(): Promise<{ results: T[] }> {
-		return { results: this.db.prepare(this.sql).all(...this.args).map((r) => ({ ...r }) as T) };
-	}
-	async run() {
-		const r = this.db.prepare(this.sql).run(...this.args);
-		return { meta: { changes: Number(r.changes) } };
-	}
-}
-
-export function testDb(): D1Database {
-	const db = new DatabaseSync(':memory:');
-	db.exec('PRAGMA foreign_keys = ON');
-	for (const f of readdirSync('migrations').sort()) db.exec(readFileSync(`migrations/${f}`, 'utf8'));
-	return {
-		prepare: (sql: string) => new Statement(db, sql),
-		batch: async (statements: Statement[]) => {
-			const out = [];
-			for (const s of statements) out.push(await s.all());
-			return out;
-		}
-	} as unknown as D1Database;
+/** One person's view of a new database. Their id is 1, given by the identity column. */
+export async function testDb(): Promise<D1Database> {
+	const { directory, forUser } = await pgTestDb();
+	const { id } = (await directory
+		.prepare('INSERT INTO users (email, inbox) VALUES (?1, ?2) RETURNING id')
+		.bind('owner@example.com', 'owner-inbox@example.com')
+		.first<{ id: number }>())!;
+	const db = forUser(id);
+	await db.prepare('SELECT seed_user()').run();
+	return db;
 }
 
 /** A key-value store with the part of the KV API the app uses. */

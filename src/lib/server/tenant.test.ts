@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handleEmail } from './email-inbound';
 import { createManual, getSetting, listCategories, searchLedger, setSetting } from './ledger';
-import { eraseStep } from './maintenance';
+import { eraseStep, wipeStep } from './maintenance';
 import { closeTestDbs, pgTestDb } from './pgtest';
 import { checkCode, confirmEmailChange, controlEnv, ensureOwner, removeUser, requestEmailChange, invite, listInvites, listUsers, maxUsers, requestCode, tenantEnv, userByEmail, type BaseEnv } from './tenant';
 import { testKv } from './testdb';
@@ -137,6 +137,21 @@ describe('accounts', () => {
 		await checkCode(flaky, SECRET, 'b@x.test', codeFor('b@x.test'), new Date(Date.now() + 120_000));
 		expect((await env.DB_FOR(user!.id).prepare('SELECT count(*) AS n FROM categories').first<{ n: number }>())!.n).toBe(16);
 	});
+	it('signing in after delete-all keeps the categories as they are, without seeding again', async () => {
+		const { env, join, send, codeFor } = await world();
+		await ensureOwner(env);
+		const user = await join('b@x.test');
+		const theirs = tenantEnv(env, user);
+		await theirs.DB.prepare(`UPDATE categories SET name = 'Renamed' WHERE name = 'Groceries'`).run();
+		while (!(await wipeStep(theirs)).done);
+		// Delete-all clears this setting, so it cannot be what says an account was seeded.
+		expect(await getSetting(theirs.DB, 'paid_back_category')).toBeNull();
+		await requestCode(env, SECRET, 'b@x.test', send, new Date(Date.now() + 60_000));
+		expect(await checkCode(env, SECRET, 'b@x.test', codeFor('b@x.test'), new Date(Date.now() + 60_000))).toMatchObject({ id: user.id });
+		const names = (await listCategories(theirs.DB)).map((c) => c.name);
+		expect(names).toHaveLength(16);
+		expect(names).toContain('Renamed');
+	});
 	it('the owner keeps unprefixed storage keys; others are prefixed', async () => {
 		const { env, join } = await world();
 		await ensureOwner(env);
@@ -176,8 +191,7 @@ describe('keeping people apart', () => {
 		expect(theirs.CONTROL).toBe(env.DB);
 		expect(controlEnv(theirs).DB).toBe(env.DB);
 	});
-	// phase B: dialect port (email-inbound/ingest/ledger SQL; ON CONFLICT(key) needs (user_id, key))
-	it.skip('files a bank alert under the person whose address it was sent to', async () => {
+	it('files a bank alert under the person whose address it was sent to', async () => {
 		const { env, join } = await world();
 		await ensureOwner(env);
 		const friend = await join('a@example.test');
@@ -228,8 +242,7 @@ describe('leaving and changing address', () => {
 		expect(await confirmEmailChange(env, SECRET, a, 'b@example.test', codeFor('b@example.test'))).toBe(false);
 		expect((await userByEmail(env.DB, 'a@example.test'))?.id).toBe(a.id);
 	});
-	// phase B: dialect port (ledger setSetting and maintenance SQL; ON CONFLICT(key) needs (user_id, key))
-	it.skip('removes a person: their data, their files and their account, leaving the place as new', async () => {
+	it('removes a person: their data, their files and their account, leaving the place as new', async () => {
 		// Two places: once this person is removed, the last check only passes if their place is free again.
 		const { env, join } = await world({ MAX_USERS: '2' });
 		await ensureOwner(env);
@@ -252,7 +265,6 @@ describe('leaving and changing address', () => {
 		expect(await searchLedger(theirs.DB, ANY)).toHaveLength(0);
 		expect((await listCategories(theirs.DB)).map((c) => c.name)).toContain('Groceries');
 		expect(await getSetting(theirs.DB, 'theme')).toBeNull();
-		expect(await getSetting(theirs.DB, 'paid_back_category')).not.toBeNull();
 		expect((await listCategories(theirs.DB)).find((c) => c.name === 'Paid back')).toMatchObject({ money_in: 'offset' });
 		await removeUser(env.DB, a);
 

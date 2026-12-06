@@ -45,7 +45,7 @@ export async function handleEmail(message: ForwardableEmailMessage, base: Inboun
 		const mail = await PostalMime.parse(raw);
 		const text = (mail.text ?? '').slice(0, 2000);
 		await env.DB.prepare(
-			'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+			'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value'
 		)
 			.bind('gmail_verification', JSON.stringify({ subject: mail.subject ?? '', text, at: new Date().toISOString() }))
 			.run();

@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cleanRule, DEFAULT_RULE, isWorkingDay, monthDays, monthLabel, monthOf, type PayRule } from '../payday';
 import { monthProgress } from './insights';
 import { currentMonth, dailySpend, monthRange, monthSummary, monthlyTrend, setSetting } from './ledger';
 import { payRule, readPayRule, withPayRule } from './period';
+import { closeTestDbs } from './pgtest';
 import { testDb } from './testdb';
+
+afterEach(closeTestDbs);
 
 // Every value below is made up. Times are Singapore time unless they end in Z.
 const at = (sgt: string) => new Date(`${sgt}+08:00`);
@@ -62,7 +65,7 @@ describe('pay day', () => {
 	});
 
 	it('drives the month bounds, progress and totals', async () => {
-		const DB = testDb();
+		const DB = await testDb();
 		const tx = (amount: number, sgt: string) =>
 			DB.prepare(
 				`INSERT INTO transactions (source, received_at, parsed_direction, flow, parsed_amount_minor, parsed_currency, parsed_counterparty, parsed_occurred_at)
@@ -95,7 +98,7 @@ describe('pay day', () => {
 	});
 
 	it('reads the setting, and treats anything odd as the calendar month', async () => {
-		const DB = testDb();
+		const DB = await testDb();
 		expect(await readPayRule(DB)).toEqual(DEFAULT_RULE);
 		await setSetting(DB, 'pay_day', JSON.stringify(on(10, 'before')));
 		expect(await readPayRule(DB)).toEqual(on(10, 'before'));

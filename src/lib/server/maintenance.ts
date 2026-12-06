@@ -57,7 +57,7 @@ async function writeBackup(env: MaintenanceEnv, now = new Date()): Promise<strin
 		for (const k of old.slice(0, Math.max(0, old.length - KEEP_BACKUPS))) await env.RAW.delete(k);
 	}
 	await env.DB.prepare(
-		`INSERT INTO settings (key, value) VALUES ('last_backup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+		`INSERT INTO settings (key, value) VALUES ('last_backup', ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value`
 	)
 		.bind(JSON.stringify({ at: now.toISOString(), where: env.BACKUPS ? 'r2' : 'kv', bytes: body.length }))
 		.run();
@@ -112,7 +112,7 @@ export async function applyBuiltinCategories(db: D1Database, limit = 300): Promi
 	});
 	statements.push(
 		db
-			.prepare(`INSERT INTO settings (key, value) VALUES ('builtin_cursor', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+			.prepare(`INSERT INTO settings (key, value) VALUES ('builtin_cursor', ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value`)
 			.bind(String(last))
 	);
 	await db.batch(statements);
@@ -140,7 +140,7 @@ export async function markCardPayments(db: D1Database): Promise<number> {
 		.prepare(
 			`UPDATE transactions SET parsed_direction = 'transfer', parsed_category_id = NULL, category_source = NULL
 			 WHERE parsed_direction = 'debit' AND user_direction IS NULL AND confirmed_at IS NULL
-			   AND id IN (SELECT value FROM json_each(?))`
+			   AND id IN (SELECT jsonb_array_elements_text(?::jsonb)::bigint)`
 		)
 		.bind(JSON.stringify(ids))
 		.run();

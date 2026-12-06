@@ -83,7 +83,7 @@ export interface MonthSummary {
 }
 
 /** True for a row whose category counts as earned income. Reads the row's `category_id`. */
-const EARNED = `COALESCE((SELECT money_in FROM categories WHERE id = category_id) = 'earned', 0)`;
+const EARNED = `COALESCE((SELECT money_in FROM categories WHERE id = category_id) = 'earned', false)`;
 
 /**
  * Income / spend per currency (no FX in v1). Transfers and ignored rows
@@ -128,7 +128,9 @@ export async function categoryTotals(db: D1Database, start: string, end: string)
 			 WHERE p.ignored = 0 AND p.direction IN ('debit','refund') AND p.amount_minor IS NOT NULL
 			   AND NOT (p.possible_dup_of IS NOT NULL AND p.confirmed_at IS NULL)
 			   AND p.occurred_at >= ? AND p.occurred_at < ?
-			 GROUP BY p.category_id, p.currency HAVING total > 0 ORDER BY total DESC`
+			 GROUP BY p.category_id, c.name, p.currency
+			 HAVING SUM(CASE WHEN p.direction = 'debit' THEN p.amount_minor ELSE -p.amount_minor END) > 0
+			 ORDER BY total DESC`
 		)
 		.bind(start, end)
 		.all<{ id: number | null; name: string; currency: string; total: number }>();
@@ -148,7 +150,7 @@ export async function incomeByCategory(db: D1Database, month: string) {
 			`SELECT l.category_id AS id, COALESCE(c.name, 'Uncategorised') AS name, l.currency, SUM(l.amount_minor) AS total, COUNT(*) AS n
 			 FROM ledger l LEFT JOIN categories c ON c.id = l.category_id
 			 WHERE ${COUNTED_L} AND l.direction = 'credit' AND l.currency IS NOT NULL AND l.occurred_at >= ? AND l.occurred_at < ?
-			 GROUP BY l.category_id, l.currency ORDER BY total DESC`
+			 GROUP BY l.category_id, c.name, l.currency ORDER BY total DESC`
 		)
 		.bind(start, end)
 		.all<{ id: number | null; name: string; currency: string; total: number; n: number }>();
@@ -183,17 +185,17 @@ export async function getRow(db: D1Database, id: number): Promise<LedgerRow | nu
 }
 
 export async function listCategories(db: D1Database): Promise<Category[]> {
-	return (await db.prepare(`SELECT id, name, kind, money_in FROM categories ORDER BY name = 'Other', name`).all<Category>()).results;
+	return (await db.prepare(`SELECT id, name, kind, money_in FROM categories ORDER BY name = 'Other', name COLLATE "C"`).all<Category>()).results;
 }
 
 /** Days since the last stored alert per sender domain (staleness warning, D4f). */
 export async function lastAlertAge(db: D1Database) {
 	const rows = await db
 		.prepare(
-			`SELECT CASE WHEN from_address LIKE '%dbs%' OR from_address LIKE '%posb%' THEN 'DBS'
-			             WHEN from_address LIKE '%trust%' THEN 'Trust' ELSE 'Other' END AS bank,
+			`SELECT CASE WHEN from_address ILIKE '%dbs%' OR from_address ILIKE '%posb%' THEN 'DBS'
+			             WHEN from_address ILIKE '%trust%' THEN 'Trust' ELSE 'Other' END AS bank,
 			        MAX(received_at) AS last
-			 FROM raw_emails GROUP BY bank`
+			 FROM raw_emails GROUP BY bank ORDER BY bank`
 		)
 		.all<{ bank: string; last: string }>();
 	return rows.results.map((r) => ({ bank: r.bank, days: Math.floor((Date.now() - Date.parse(r.last)) / 86_400_000) }));
@@ -219,9 +221,9 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 			`UPDATE transactions SET
 			   user_direction = ?, user_amount_minor = ?, user_currency = ?, user_counterparty = ?,
 			   user_occurred_at = ?, user_category_id = ?, note = ?, ignored = ?,
-			   category_source = CASE WHEN ? IS NOT NULL THEN 'user' ELSE category_source END,
+			   category_source = CASE WHEN ?::bigint IS NOT NULL THEN 'user' ELSE category_source END,
 			   -- Choosing "Uncategorised" must stick, so the parser's guess goes too.
-			   parsed_category_id = CASE WHEN ? IS NULL THEN NULL ELSE parsed_category_id END,
+			   parsed_category_id = CASE WHEN ?::bigint IS NULL THEN NULL ELSE parsed_category_id END,
 			   needs_review = 0, confirmed_at = ?,
 			   flow = COALESCE(flow, ?)
 			 WHERE id = ?`
@@ -232,12 +234,13 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 		)
 		.run();
 	if (c.account_id !== undefined) {
-		// OR IGNORE: the same bank reference can only sit on an account once.
+		// Skipped when it would clash: the same bank reference can only sit on an account once.
 		// Only when the account really changed: a card payment stays on its card otherwise.
 		await db
 			.prepare(
-				`UPDATE OR IGNORE transactions SET account_id = ?1 WHERE id = ?2
-				   AND COALESCE((SELECT COALESCE(a.linked_to, a.id) FROM accounts a WHERE a.id = transactions.account_id), -1) IS NOT COALESCE(?1, -1)`
+				`UPDATE transactions SET account_id = ?1::bigint WHERE id = ?2
+				   AND COALESCE((SELECT COALESCE(a.linked_to, a.id) FROM accounts a WHERE a.id = transactions.account_id), -1) IS DISTINCT FROM COALESCE(?1::bigint, -1)
+				   AND NOT EXISTS (SELECT 1 FROM transactions o WHERE o.account_id = ?1::bigint AND o.bank_ref = transactions.bank_ref AND o.id <> transactions.id)`
 			)
 			.bind(c.account_id, id)
 			.run();
@@ -262,7 +265,7 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 }
 
 /** True where the row's direction suits the category's kind (spending on money out, income on money in). */
-const FITS_KIND = `(SELECT CASE c.kind WHEN 'both' THEN 1 WHEN 'income' THEN COALESCE(user_direction, parsed_direction) = 'credit'
+const FITS_KIND = `(SELECT CASE c.kind WHEN 'both' THEN true WHEN 'income' THEN COALESCE(user_direction, parsed_direction) = 'credit'
                           ELSE COALESCE(user_direction, parsed_direction) IN ('debit','refund') END FROM categories c WHERE c.id = ?)`;
 
 /** Categories whose money in lowers spending: paid back, cashback, and any the owner marks the same way. */
@@ -290,7 +293,7 @@ export async function paidBackFor(db: D1Database, spendId: number, moneyInId: nu
 			`UPDATE transactions SET user_direction = 'refund', refund_of_id = ?1,
 			   user_category_id = (SELECT category_id FROM ledger WHERE id = ?1),
 			   category_source = 'user'
-			 WHERE id = ?2 AND ?1 != ?2 AND (SELECT direction FROM ledger WHERE id = ?1) = 'debit'`
+			 WHERE id = ?2 AND ?1::bigint <> ?2::bigint AND (SELECT direction FROM ledger WHERE id = ?1) = 'debit'`
 		)
 		.bind(spendId, moneyInId)
 		.run();
@@ -403,7 +406,7 @@ export async function addRule(db: D1Database, pattern: string, action: 'category
 			.first<{ id: number }>();
 		ruleId = row!.id;
 	}
-	const match = `confirmed_at IS NULL AND instr(lower(COALESCE(user_counterparty, parsed_counterparty, '')), lower(?)) > 0`;
+	const match = `confirmed_at IS NULL AND strpos(lower(COALESCE(user_counterparty, parsed_counterparty, '')), lower(?)) > 0`;
 	if (action === 'category') {
 		await db
 			.prepare(
@@ -457,7 +460,7 @@ export interface AccountRow {
 export async function listAccounts(db: D1Database) {
 	return (
 		await db
-			.prepare('SELECT id, last4, institution, nickname FROM accounts WHERE linked_to IS NULL ORDER BY institution, last4')
+			.prepare('SELECT id, last4, institution, nickname FROM accounts WHERE linked_to IS NULL ORDER BY institution COLLATE "C", last4 COLLATE "C"')
 			.all<{ id: number; last4: string; institution: string; nickname: string | null }>()
 	).results;
 }
@@ -466,7 +469,7 @@ export async function listAccounts(db: D1Database) {
 export async function accountChoices(db: D1Database): Promise<{ id: number; label: string }[]> {
 	return (
 		await db
-			.prepare(`SELECT id, COALESCE(nickname, upper(institution) || ' •' || last4) AS label FROM accounts WHERE linked_to IS NULL ORDER BY institution, last4`)
+			.prepare(`SELECT id, COALESCE(nickname, upper(institution) || ' •' || last4) AS label FROM accounts WHERE linked_to IS NULL ORDER BY institution COLLATE "C", last4 COLLATE "C"`)
 			.all<{ id: number; label: string }>()
 	).results;
 }
@@ -474,7 +477,7 @@ export async function accountChoices(db: D1Database): Promise<{ id: number; labe
 export async function listAllAccounts(db: D1Database): Promise<AccountRow[]> {
 	return (
 		await db
-			.prepare('SELECT id, last4, institution, nickname, kind, is_savings, linked_to, balance_minor, balance_at FROM accounts ORDER BY institution, last4')
+			.prepare('SELECT id, last4, institution, nickname, kind, is_savings, linked_to, balance_minor, balance_at FROM accounts ORDER BY institution COLLATE "C", last4 COLLATE "C"')
 			.all<AccountRow>()
 	).results;
 }
@@ -482,7 +485,7 @@ export async function listAllAccounts(db: D1Database): Promise<AccountRow[]> {
 /** Adds an account by hand. Returns false when that bank and number are already there. */
 export async function addAccount(db: D1Database, institution: string, last4: string, nickname: string | null, type: AccountType): Promise<boolean> {
 	const r = await db
-		.prepare('INSERT OR IGNORE INTO accounts (institution, last4, nickname, kind, is_savings) VALUES (?, ?, ?, ?, ?)')
+		.prepare('INSERT INTO accounts (institution, last4, nickname, kind, is_savings) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
 		.bind(institution, last4, nickname, type === 'credit' ? 'credit' : 'bank', type === 'savings' ? 1 : 0)
 		.run();
 	return (r.meta.changes ?? 0) > 0;
@@ -535,7 +538,7 @@ export async function linkAccount(db: D1Database, id: number, parentId: number |
 	const r = await db
 		.prepare(
 			`UPDATE accounts SET linked_to = ?2, nickname = NULL, kind = 'bank', is_savings = 0, balance_minor = NULL, balance_at = NULL
-			 WHERE id = ?1 AND ?1 != ?2
+			 WHERE id = ?1 AND ?1::bigint <> ?2::bigint
 			   AND EXISTS (SELECT 1 FROM accounts p WHERE p.id = ?2 AND p.linked_to IS NULL)
 			   AND NOT EXISTS (SELECT 1 FROM accounts c WHERE c.linked_to = ?1)`
 		)
@@ -620,7 +623,7 @@ export async function dailyNet(db: D1Database, since: string): Promise<{ day: st
 	return (
 		await db
 			.prepare(
-				`SELECT date(l.occurred_at, '+8 hours') AS day,
+				`SELECT sg_day(l.occurred_at) AS day,
 				        SUM(CASE WHEN l.direction = 'debit' THEN -l.amount_minor
 				                 WHEN l.direction IN ('credit','refund') THEN l.amount_minor
 				                 WHEN t.flow = 'out' THEN -l.amount_minor
@@ -670,7 +673,7 @@ export async function searchLedger(db: D1Database, f: Search, limit = SEARCH_LIM
 	if (f.flow === 'in') where.push(`l.direction IN ('credit','refund')`);
 	if (f.flow === 'out') where.push(`l.direction = 'debit'`);
 	if (f.q) {
-		where.push(`(instr(lower(COALESCE(l.counterparty, '')), lower(?)) > 0 OR instr(lower(COALESCE(l.note, '')), lower(?)) > 0)`);
+		where.push(`(strpos(lower(COALESCE(l.counterparty, '')), lower(?)) > 0 OR strpos(lower(COALESCE(l.note, '')), lower(?)) > 0)`);
 		args.push(f.q, f.q);
 	}
 	if (f.categoryId === 'none') where.push('l.category_id IS NULL');
@@ -701,7 +704,7 @@ export async function dailySpend(db: D1Database, month: string): Promise<Record<
 	const { start, end } = monthRange(month);
 	const rows = await db
 		.prepare(
-			`SELECT date(occurred_at, '+8 hours') AS day,
+			`SELECT sg_day(occurred_at) AS day,
 			        SUM(CASE WHEN direction = 'debit' THEN amount_minor WHEN direction = 'refund' THEN -amount_minor ELSE 0 END) AS spend
 			 FROM ledger
 			 WHERE ignored = 0 AND currency = 'SGD' AND amount_minor IS NOT NULL
@@ -734,7 +737,7 @@ export async function getSetting(db: D1Database, key: string): Promise<string | 
 
 export async function setSetting(db: D1Database, key: string, value: string) {
 	await db
-		.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+		.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value')
 		.bind(key, value)
 		.run();
 }
@@ -750,7 +753,7 @@ export interface BudgetRow {
 export async function listBudgets(db: D1Database): Promise<BudgetRow[]> {
 	return (
 		await db
-			.prepare('SELECT b.category_id, c.name, b.amount_minor FROM budgets b JOIN categories c ON c.id = b.category_id ORDER BY c.name')
+			.prepare('SELECT b.category_id, c.name, b.amount_minor FROM budgets b JOIN categories c ON c.id = b.category_id ORDER BY c.name COLLATE "C"')
 			.all<BudgetRow>()
 	).results;
 }
@@ -761,7 +764,7 @@ export async function setBudget(db: D1Database, categoryId: number, amountMinor:
 		return;
 	}
 	await db
-		.prepare('INSERT INTO budgets (category_id, amount_minor) VALUES (?, ?) ON CONFLICT(category_id) DO UPDATE SET amount_minor = excluded.amount_minor')
+		.prepare('INSERT INTO budgets (category_id, amount_minor) VALUES (?, ?) ON CONFLICT (user_id, category_id) DO UPDATE SET amount_minor = excluded.amount_minor')
 		.bind(categoryId, amountMinor)
 		.run();
 }
@@ -819,7 +822,7 @@ export async function chargesBetween(db: D1Database, start: string, end: string)
 			.prepare(
 				// `marked`: the owner filed it under a category they named for subscriptions.
 				`SELECT id, counterparty, amount_minor, occurred_at,
-				        COALESCE((SELECT lower(c.name) LIKE '%subscri%' FROM categories c WHERE c.id = ledger.category_id), 0) AS marked,
+				        COALESCE((SELECT (lower(c.name) LIKE '%subscri%')::int FROM categories c WHERE c.id = ledger.category_id), 0) AS marked,
 				        -- A statement gives the day but not the time, so its entries all sit at midday.
 				        COALESCE(parse_path, '') != 'statement' AS timed
 				 FROM ledger
@@ -836,9 +839,10 @@ export async function topMerchants(db: D1Database, month: string) {
 	return (
 		await db
 			.prepare(
-				`SELECT COALESCE(counterparty, 'Unknown') AS name, SUM(amount_minor) AS total, COUNT(*) AS n
+				// Spellings that differ only in case count as one shop, shown under one of them.
+				`SELECT MIN(COALESCE(counterparty, 'Unknown')) AS name, SUM(amount_minor) AS total, COUNT(*) AS n
 				 FROM ledger WHERE ${COUNTED} AND currency = 'SGD' AND direction = 'debit' AND occurred_at >= ? AND occurred_at < ?
-				 GROUP BY lower(name) ORDER BY total DESC LIMIT 8`
+				 GROUP BY lower(COALESCE(counterparty, 'Unknown')) ORDER BY total DESC LIMIT 8`
 			)
 			.bind(start, end)
 			.all<{ name: string; total: number; n: number }>()
@@ -880,7 +884,7 @@ export async function listDismissed(db: D1Database) {
 
 export async function dismissMatch(db: D1Database, kind: 'transfer' | 'refund' | 'double', a: number, b: number) {
 	await db
-		.prepare('INSERT OR IGNORE INTO dismissed_matches (kind, a_id, b_id) VALUES (?, ?, ?)')
+		.prepare('INSERT INTO dismissed_matches (kind, a_id, b_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING')
 		.bind(kind, Math.min(a, b), Math.max(a, b))
 		.run();
 }
@@ -946,8 +950,8 @@ export async function addSplit(db: D1Database, transactionId: number, categoryId
 	const r = await db
 		.prepare(
 			`INSERT INTO splits (transaction_id, category_id, amount_minor, note)
-			 SELECT ?1, ?2, ?3, ?4
-			 WHERE ?3 + (SELECT COALESCE(SUM(amount_minor), 0) FROM splits WHERE transaction_id = ?1)
+			 SELECT ?1::bigint, ?2::bigint, ?3::int, ?4::text
+			 WHERE ?3::int + (SELECT COALESCE(SUM(amount_minor), 0) FROM splits WHERE transaction_id = ?1)
 			       < (SELECT amount_minor FROM ledger WHERE id = ?1)`
 		)
 		.bind(transactionId, categoryId, amountMinor, note)
@@ -976,7 +980,7 @@ export const isCategoryType = (v: string): v is CategoryType => Object.hasOwn(TY
 
 export async function addCategory(db: D1Database, name: string, type: CategoryType) {
 	const t = TYPE_COLUMNS[type];
-	await db.prepare('INSERT OR IGNORE INTO categories (name, kind, money_in) VALUES (?, ?, ?)').bind(name, t.kind, t.money_in).run();
+	await db.prepare('INSERT INTO categories (name, kind, money_in) VALUES (?, ?, ?) ON CONFLICT DO NOTHING').bind(name, t.kind, t.money_in).run();
 	if (t.money_in === 'offset') await netPaidBack(db);
 }
 
@@ -1040,11 +1044,11 @@ export async function deleteCategory(db: D1Database, id: number) {
 // ---- Repeating charges the owner has hidden ----
 
 export async function listHiddenRecurring(db: D1Database) {
-	return (await db.prepare('SELECT key, name FROM hidden_recurring ORDER BY name').all<{ key: string; name: string }>()).results;
+	return (await db.prepare('SELECT key, name FROM hidden_recurring ORDER BY name COLLATE "C"').all<{ key: string; name: string }>()).results;
 }
 
 export async function hideRecurring(db: D1Database, key: string, name: string) {
-	await db.prepare('INSERT OR IGNORE INTO hidden_recurring (key, name) VALUES (?, ?)').bind(key, name).run();
+	await db.prepare('INSERT INTO hidden_recurring (key, name) VALUES (?, ?) ON CONFLICT DO NOTHING').bind(key, name).run();
 }
 
 export async function unhideRecurring(db: D1Database, key: string) {
@@ -1105,7 +1109,7 @@ export async function fileByName(db: D1Database, pattern: string, categoryId: nu
 			`UPDATE transactions SET user_category_id = ?1, category_source = 'user'
 			 WHERE confirmed_at IS NOT NULL AND user_category_id IS NULL AND parsed_category_id IS NULL
 			   AND ${FITS_KIND.replace('?', '?1')}
-			   AND instr(lower(COALESCE(user_counterparty, parsed_counterparty, '')), lower(?2)) > 0`
+			   AND strpos(lower(COALESCE(user_counterparty, parsed_counterparty, '')), lower(?2)) > 0`
 		)
 		.bind(categoryId, pattern)
 		.run();
@@ -1157,7 +1161,7 @@ export async function addGoal(db: D1Database, name: string, targetMinor: number,
 
 /** Puts money towards a goal, or takes it back out with a negative amount. Never below zero. */
 export async function addToGoal(db: D1Database, id: number, deltaMinor: number) {
-	await db.prepare('UPDATE goals SET saved_minor = MAX(0, saved_minor + ?) WHERE id = ?').bind(deltaMinor, id).run();
+	await db.prepare('UPDATE goals SET saved_minor = GREATEST(0, saved_minor + ?) WHERE id = ?').bind(deltaMinor, id).run();
 }
 
 export async function deleteGoal(db: D1Database, id: number) {

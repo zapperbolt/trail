@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { budgetMail, budgetMark, lastWeek, runDigest, weeklyMail, type Mail } from './digest';
 import { createManual, getSetting, setOverallBudget, setSetting } from './ledger';
+import { closeTestDbs } from './pgtest';
 import { testDb } from './testdb';
+
+afterEach(closeTestDbs);
 
 describe('emails to the owner', () => {
 	it('covers the seven Singapore days before today', () => {
@@ -31,7 +34,7 @@ describe('emails to the owner', () => {
 		expect(budgetMail(100, 10_500, 10_000, 'https://example.test').subject).toBe('Trail: over budget this month');
 	});
 	it('sends what is due, remembers it, and can be turned off', async () => {
-		const db = testDb();
+		const db = await testDb();
 		const sent: Mail[] = [];
 		const send = async (m: Mail) => void sent.push(m);
 		await setOverallBudget(db, 10_000);

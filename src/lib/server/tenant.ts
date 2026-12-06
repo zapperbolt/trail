@@ -56,10 +56,12 @@ export async function ensureOwner(env: BaseEnv): Promise<void> {
 /**
  * Gives a person their starting categories and settings unless they have them.
  * Safe to repeat, so an account whose first seeding failed is mended at its next sign-in.
- * `paid_back_category` is written last by seed_user(), in the same transaction.
+ * seed_user() writes every category in one transaction, and "Other" can never be
+ * removed, so an account with any category has been seeded. (Not the
+ * `paid_back_category` setting: delete-all clears it.)
  */
 export const ensureSeeded = (env: BaseEnv, userId: number) =>
-	env.DB_FOR(userId).prepare(`SELECT seed_user() WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'paid_back_category')`).run();
+	env.DB_FOR(userId).prepare(`SELECT seed_user() WHERE NOT EXISTS (SELECT 1 FROM categories)`).run();
 
 /** How many accounts and invites there can be at once: MAX_USERS if it is a whole number above 0, else 100. */
 export const maxUsers = (env: { MAX_USERS?: string }) => {

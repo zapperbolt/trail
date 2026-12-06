@@ -1,8 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { ingestEmail } from './ingest';
 import {
 	accountActivity,
 	addAccount,
+	addCategory,
+	addGoal,
+	addSplit,
+	addToGoal,
+	chargesBetween,
+	dailySpend,
+	hideRecurring,
+	lastAlertAge,
+	listBudgets,
+	listGoals,
+	listHiddenRecurring,
+	monthlyTrend,
+	setBudget,
+	topMerchants,
 	deleteAccount,
 	addRule,
 	categoryTotals,
@@ -26,10 +40,14 @@ import {
 	setSetting,
 	uncategorised
 } from './ledger';
+import { totals } from './balances';
 import { applyBuiltinCategories, exportAll, markCardPayments, wipeStep } from './maintenance';
 import { parseStatement } from './statement';
 import { importRows, statusOf } from './statement-import';
+import { closeTestDbs } from './pgtest';
 import { testDb, testKv } from './testdb';
+
+afterEach(closeTestDbs);
 
 // Every value below is made up.
 const email = (o: { from?: string; id: string; amount: string; to: string; card?: string; received?: boolean }) =>
@@ -56,7 +74,7 @@ const NOV = { start: '2026-10-31T16:00:00.000Z', end: '2026-11-30T16:00:00.000Z'
 const AI = { run: async () => Promise.reject(new Error('the AI model was asked')) };
 
 async function setup() {
-	const env = { DB: testDb(), RAW: testKv(), AI };
+	const env = { DB: await testDb(), RAW: testKv(), AI };
 	const ingest = async (o: Parameters<typeof email>[0]) => {
 		const out = await ingestEmail(env, { gmailId: o.id, raw: email(o) });
 		if (!('transactionId' in out)) throw new Error(`not booked: ${out.status}`);
@@ -109,7 +127,7 @@ describe('ingest', () => {
 describe('accounts', () => {
 	async function three() {
 		const t = await setup();
-		await t.DB.prepare(`INSERT INTO accounts (id, last4, institution) VALUES (1, '1111', 'dbs'), (2, '2222', 'dbs'), (3, '3333', 'dbs')`).run();
+		await t.DB.prepare(`INSERT INTO accounts (last4, institution) VALUES ('1111', 'dbs'), ('2222', 'dbs'), ('3333', 'dbs')`).run();
 		return t;
 	}
 	it('shows a linked card under its account, and refuses a chain', async () => {
@@ -190,10 +208,9 @@ describe('accounts', () => {
 	});
 });
 
-describe('statement import', () => {
-	const pages = [
-		'Consolidated Statement\nS/N: EN0000\nTAN WEI MING\nAccount Summary',
-		`My Account Account No. 111-222333-4
+const pages = [
+	'Consolidated Statement\nS/N: EN0000\nTAN WEI MING\nAccount Summary',
+	`My Account Account No. 111-222333-4
 Date Description Withdrawal (-) Deposit (+) Balance
 CURRENCY: SINGAPORE DOLLAR
 Balance Brought Forward SGD 100.00
@@ -208,7 +225,9 @@ DBSC-4119110012345678 : I-BANK
 ACME PTE LTD
 1,000.00 1,048.20
 Total Balance Carried Forward in SGD: 51.80 1,000.00 1,048.20`
-	];
+];
+
+describe('statement import', () => {
 	it('adds entries once, sets the balance, and spots a card bill', async () => {
 		const t = await setup();
 		const s = parseStatement(pages);
@@ -305,7 +324,7 @@ describe('upkeep', () => {
 	});
 	it('turns older card bill payments into transfers, but not confirmed ones', async () => {
 		const t = await setup();
-		await t.DB.prepare(`INSERT INTO accounts (id, last4, institution) VALUES (1, '1111', 'dbs')`).run();
+		await t.DB.prepare(`INSERT INTO accounts (last4, institution) VALUES ('1111', 'dbs')`).run();
 		await t.tx(1, 'debit', 'out', 30_000, 'UOB CARD CENTRE', '2026-11-05T04:00:00.000Z');
 		await t.tx(1, 'debit', 'out', 30_000, 'DBS CARDS', '2026-11-06T04:00:00.000Z');
 		await t.tx(1, 'debit', 'out', 900, 'CARDS N GIFTS', '2026-11-07T04:00:00.000Z');
@@ -341,5 +360,170 @@ describe('upkeep', () => {
 		expect(await searchLedger(t.DB, ANY)).toHaveLength(0);
 		expect(await listAllAccounts(t.DB)).toHaveLength(0);
 		expect((await listCategories(t.DB)).length).toBeGreaterThan(5);
+	});
+});
+
+// Places where Postgres would quietly behave differently from SQLite.
+describe('same answers on Postgres', () => {
+	const spend = (db: D1Database, amount_minor: number, occurred_at: string, counterparty = 'Shop', category_id: number | null = null) =>
+		createManual(db, { direction: 'debit', amount_minor, currency: 'SGD', counterparty, occurred_at, category_id, note: null, ignored: false });
+	const moneyIn = (db: D1Database, amount_minor: number, category_id: number | null, occurred_at = '2026-11-10T04:00:00.000Z') =>
+		createManual(db, { direction: 'credit', amount_minor, currency: 'SGD', counterparty: 'From', occurred_at, category_id, note: null, ignored: false });
+	const cat = async (db: D1Database, name: string) => (await listCategories(db)).find((c) => c.name === name)!.id;
+
+	it('goals list in the order they were added, with or without a target date, and never go below zero', async () => {
+		const t = await setup();
+		await addGoal(t.DB, 'A', 10_000, '2027-01-01');
+		await addGoal(t.DB, 'B', 5000, null);
+		const goals = await listGoals(t.DB);
+		expect(goals.map((g) => [g.name, g.target_date])).toEqual([['A', '2027-01-01'], ['B', null]]);
+		await addToGoal(t.DB, goals[0].id, 2500);
+		await addToGoal(t.DB, goals[0].id, -9000);
+		expect((await listGoals(t.DB))[0].saved_minor).toBe(0);
+	});
+	it('a day boundary is Singapore midnight', async () => {
+		const t = await setup();
+		await spend(t.DB, 500, '2026-12-01T16:30:00.000Z');
+		await spend(t.DB, 300, '2026-11-30T16:30:00.000Z');
+		expect(await dailySpend(t.DB, '2026-12')).toEqual({ '2026-12-01': 300, '2026-12-02': 500 });
+		expect(await monthlyTrend(t.DB, '2026-12', 2)).toEqual([
+			{ month: '2026-11', income: 0, otherIn: 0, spend: 0 },
+			{ month: '2026-12', income: 0, otherIn: 0, spend: 800 }
+		]);
+	});
+	it('statement import fills every column from its JSON row', async () => {
+		const t = await setup();
+		await addRule(t.DB, 'ah seng', 'ignore', null);
+		const s = parseStatement(pages);
+		expect(await importRows(t.DB, s, [s.rows[0], s.rows[2]])).toBe(2);
+		const [account] = await listAllAccounts(t.DB);
+		const salary = await cat(t.DB, 'Salary');
+		const rule = await t.DB.prepare('SELECT id FROM rules').first<{ id: number }>();
+		const stored = (
+			await t.DB.prepare(
+				`SELECT account_id, bank_ref, parsed_direction, flow, parsed_amount_minor, parsed_counterparty, parsed_occurred_at,
+				        parsed_category_id, category_source, rule_id, ignored, excerpt
+				 FROM transactions ORDER BY parsed_amount_minor`
+			).all<Record<string, unknown>>()
+		).results;
+		expect(stored).toEqual([
+			{
+				account_id: account.id, bank_ref: expect.stringMatching(/^stmt:/), parsed_direction: 'debit', flow: 'out', parsed_amount_minor: 180,
+				parsed_counterparty: 'AH SENG KOPI', parsed_occurred_at: s.rows[0].occurred_at, parsed_category_id: null, category_source: null,
+				rule_id: rule!.id, ignored: 1, excerpt: expect.stringContaining('NETS QR PAYMENT')
+			},
+			{
+				account_id: account.id, bank_ref: expect.stringMatching(/^stmt:/), parsed_direction: 'credit', flow: 'in', parsed_amount_minor: 100_000,
+				parsed_counterparty: 'ACME PTE LTD', parsed_occurred_at: s.rows[2].occurred_at, parsed_category_id: salary, category_source: 'rule',
+				rule_id: null, ignored: 0, excerpt: expect.stringContaining('Salary')
+			}
+		]);
+	});
+	it('the alert sender check ignores case', async () => {
+		const t = await setup();
+		await t.DB.prepare(`INSERT INTO raw_emails (gmail_id, body_sha256, received_at, from_address) VALUES ('s1', 'x', ?, 'Alerts@DBS.com')`)
+			.bind(new Date().toISOString())
+			.run();
+		expect(await lastAlertAge(t.DB)).toEqual([{ bank: 'DBS', days: 0 }]);
+	});
+	it('lists alert senders by bank name', async () => {
+		const t = await setup();
+		const at = new Date().toISOString();
+		for (const [id, from] of [['s1', 'alerts@trustbank.sg'], ['s2', 'news@example.com'], ['s3', 'ibanking.alert@dbs.com']])
+			await t.DB.prepare('INSERT INTO raw_emails (gmail_id, body_sha256, received_at, from_address) VALUES (?, ?, ?, ?)').bind(id, 'x', at, from).run();
+		expect((await lastAlertAge(t.DB)).map((r) => r.bank)).toEqual(['DBS', 'Other', 'Trust']);
+	});
+	it('leaves a row on its account when moving it would clash with the same bank reference', async () => {
+		const t = await setup();
+		await t.DB.prepare(`INSERT INTO accounts (last4, institution) VALUES ('1111', 'dbs'), ('2222', 'dbs')`).run();
+		await t.tx(1, 'debit', 'out', 500, 'Shop', '2026-11-05T04:00:00.000Z');
+		await t.tx(2, 'debit', 'out', 500, 'Shop', '2026-11-05T04:00:00.000Z');
+		await t.DB.prepare(`UPDATE transactions SET bank_ref = 'ref-1'`).run();
+		const onB = (await searchLedger(t.DB, ANY)).find((r) => r.account_id === 2)!;
+		const c = { direction: 'debit' as const, amount_minor: 500, currency: 'SGD', counterparty: 'Shop', occurred_at: onB.occurred_at, category_id: null, note: null, ignored: false };
+		await saveCorrection(t.DB, onB.id, { ...c, account_id: 1 });
+		expect(await getRow(t.DB, onB.id)).toMatchObject({ account_id: 2, counterparty: 'Shop', confirmed_at: expect.any(String) });
+		// With no clash it moves.
+		await t.DB.prepare(`UPDATE transactions SET bank_ref = NULL WHERE id = ?`).bind(onB.id).run();
+		await saveCorrection(t.DB, onB.id, { ...c, account_id: 1 });
+		expect((await getRow(t.DB, onB.id))!.account_id).toBe(1);
+	});
+	it('only money under an earned category is income; uncategorised money in is other money in', async () => {
+		const t = await setup();
+		await moneyIn(t.DB, 1000, await cat(t.DB, 'Salary'));
+		await moneyIn(t.DB, 200, await cat(t.DB, 'Allowance'));
+		await moneyIn(t.DB, 30, null);
+		// "Other" fits both ways and has no money-in type: not earned.
+		await moneyIn(t.DB, 4, await cat(t.DB, 'Other'));
+		expect(await monthSummary(t.DB, '2026-11')).toEqual([{ currency: 'SGD', income: 1000, otherIn: 234, spend: 0, refunds: 0 }]);
+		expect((await monthlyTrend(t.DB, '2026-11', 1))[0]).toEqual({ month: '2026-11', income: 1000, otherIn: 234, spend: 0 });
+		expect((await incomeByCategory(t.DB, '2026-11')).map((r) => [r.id === null ? null : r.name, r.total])).toEqual([
+			['Salary', 1000],
+			['Allowance', 200],
+			[null, 30],
+			['Other', 4]
+		]);
+	});
+	it('category totals leave out a category whose refunds beat its spending, and count splits on their own', async () => {
+		const t = await setup();
+		const food = await cat(t.DB, 'Food & drink');
+		const shopping = await cat(t.DB, 'Shopping');
+		const id = await spend(t.DB, 1000, '2026-11-05T04:00:00.000Z', 'Shop', food);
+		expect(await addSplit(t.DB, id, shopping, 300, null)).toBe(true);
+		expect(await addSplit(t.DB, id, shopping, 700, null)).toBe(false); // would leave nothing in the main category
+		await createManual(t.DB, { direction: 'refund', amount_minor: 500, currency: 'SGD', counterparty: 'Back', occurred_at: '2026-11-06T04:00:00.000Z', category_id: shopping, note: null, ignored: false });
+		expect((await categoryTotals(t.DB, NOV.start, NOV.end)).map((r) => [r.name, r.total])).toEqual([['Food & drink', 700]]);
+	});
+	it('shop names that differ only in case are one shop', async () => {
+		const t = await setup();
+		await spend(t.DB, 500, '2026-11-05T04:00:00.000Z', 'Kopi');
+		await spend(t.DB, 300, '2026-11-06T04:00:00.000Z', 'KOPI');
+		await spend(t.DB, 100, '2026-11-07T04:00:00.000Z', 'Tea');
+		expect(await topMerchants(t.DB, '2026-11')).toEqual([
+			{ name: expect.stringMatching(/^kopi$/i), total: 800, n: 2 },
+			{ name: 'Tea', total: 100, n: 1 }
+		]);
+	});
+	it('marks charges filed under a subscriptions category, and statement entries as untimed', async () => {
+		const t = await setup();
+		await addCategory(t.DB, 'Subscriptions', 'spend');
+		await spend(t.DB, 1500, '2026-11-05T04:00:00.000Z', 'Netflix', await cat(t.DB, 'Subscriptions'));
+		await spend(t.DB, 300, '2026-11-06T04:00:00.000Z', 'Kopi');
+		expect((await chargesBetween(t.DB, NOV.start, NOV.end)).map((c) => [c.counterparty, c.marked, c.timed])).toEqual([
+			['Netflix', 1, 1],
+			['Kopi', 0, 1]
+		]);
+	});
+	it('names sort as SQLite sorted them: capitals first, "Other" last', async () => {
+		const t = await setup();
+		await addCategory(t.DB, 'apple', 'spend');
+		await addCategory(t.DB, 'Zoo', 'spend');
+		const names = (await listCategories(t.DB)).map((c) => c.name);
+		expect(names.indexOf('Zoo')).toBeLessThan(names.indexOf('apple'));
+		expect(names.at(-1)).toBe('Other');
+		await setBudget(t.DB, await cat(t.DB, 'apple'), 100);
+		await setBudget(t.DB, await cat(t.DB, 'Zoo'), 100);
+		await setBudget(t.DB, await cat(t.DB, 'Zoo'), 200);
+		expect((await listBudgets(t.DB)).map((b) => [b.name, b.amount_minor])).toEqual([['Zoo', 200], ['apple', 100]]);
+		await hideRecurring(t.DB, 'b', 'bee');
+		await hideRecurring(t.DB, 'a', 'Bee');
+		await hideRecurring(t.DB, 'a', 'Bee');
+		expect((await listHiddenRecurring(t.DB)).map((h) => h.name)).toEqual(['Bee', 'bee']);
+	});
+	it('a savings account counts towards savings, as the number 1, and keeps it through a balance', async () => {
+		const t = await setup();
+		expect(await addAccount(t.DB, 'dbs', '1111', 'Everyday', 'bank')).toBe(true);
+		expect(await addAccount(t.DB, 'dbs', '2222', 'Rainy day', 'savings')).toBe(true);
+		expect(await addAccount(t.DB, 'dbs', '2222', 'Again', 'savings')).toBe(false);
+		const [everyday, rainy] = await listAllAccounts(t.DB);
+		expect(rainy).toMatchObject({ nickname: 'Rainy day', is_savings: 1, kind: 'bank' });
+		const then = new Date('2026-11-01T00:00:00.000Z');
+		await setAccountBalance(t.DB, everyday.id, 10_000, then);
+		await setAccountBalance(t.DB, rainy.id, 50_000, then);
+		await t.tx(rainy.id, 'credit', 'in', 2500, 'Interest', '2026-11-05T04:00:00.000Z');
+		const held = totals(await listAllAccounts(t.DB), await accountActivity(t.DB, NOV.start, NOV.end));
+		expect(held).toEqual({ total: 62_500, savings: 52_500, counted: 2 });
+		await setAccountKind(t.DB, rainy.id, 'bank');
+		expect((await listAllAccounts(t.DB))[1].is_savings).toBe(0);
 	});
 });

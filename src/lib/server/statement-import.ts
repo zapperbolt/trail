@@ -19,7 +19,7 @@ export async function statusOf(db: D1Database, rows: StatementRow[]): Promise<Ro
 		.prepare(
 			`SELECT l.id, l.direction, l.amount_minor, l.currency, l.occurred_at, t.bank_ref
 			 FROM ledger l JOIN transactions t ON t.id = l.id
-			 WHERE (l.occurred_at >= ?1 AND l.occurred_at < ?2) OR t.bank_ref LIKE 'stmt:%'`
+			 WHERE (l.occurred_at >= ?1 AND l.occurred_at < ?2) OR t.bank_ref ILIKE 'stmt:%'`
 		)
 		.bind(start, end)
 		.all<ExistingRow>();
@@ -50,7 +50,7 @@ export async function importRows(db: D1Database, statement: ParsedStatement, row
 		const acc = await db
 			.prepare(
 				`INSERT INTO accounts (last4, institution, nickname) VALUES (?, 'dbs', ?)
-				 ON CONFLICT(institution, last4) DO UPDATE SET last4 = excluded.last4 RETURNING id`
+				 ON CONFLICT (user_id, institution, last4) DO UPDATE SET last4 = excluded.last4 RETURNING id`
 			)
 			.bind(number.replace(/\D/g, '').slice(-4), name)
 			.first<{ id: number }>();
@@ -108,15 +108,16 @@ export async function importRows(db: D1Database, statement: ParsedStatement, row
 	// One statement for any number of rows: the rows travel as a JSON array.
 	const res = await db
 		.prepare(
-			`INSERT OR IGNORE INTO transactions
+			`INSERT INTO transactions
 			   (source, parse_path, received_at, account_id, bank_ref, parsed_direction, flow, parsed_amount_minor, parsed_currency,
 			    parsed_counterparty, parsed_occurred_at, parsed_category_id, category_source, rule_id, ignored, excerpt)
-			 SELECT 'manual', 'statement', ?1,
-			        json_extract(value, '$.account_id'), json_extract(value, '$.bank_ref'), json_extract(value, '$.direction'), json_extract(value, '$.flow'),
-			        json_extract(value, '$.amount'), 'SGD', json_extract(value, '$.counterparty'), json_extract(value, '$.occurred_at'),
-			        json_extract(value, '$.category'), json_extract(value, '$.category_source'), json_extract(value, '$.rule_id'),
-			        json_extract(value, '$.ignored'), json_extract(value, '$.excerpt')
-			 FROM json_each(?2)`
+			 SELECT 'manual', 'statement', ?1::text,
+			        (value->>'account_id')::bigint, value->>'bank_ref', value->>'direction', value->>'flow',
+			        (value->>'amount')::int, 'SGD', value->>'counterparty', value->>'occurred_at',
+			        (value->>'category')::bigint, value->>'category_source', (value->>'rule_id')::bigint,
+			        (value->>'ignored')::int, value->>'excerpt'
+			 FROM jsonb_array_elements(?2::jsonb) AS j(value)
+			 ON CONFLICT DO NOTHING`
 		)
 		.bind(new Date().toISOString(), JSON.stringify(payload))
 		.run();

@@ -53,7 +53,7 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	// 1. Durable receipt row. Gmail id is the unique key.
 	const inserted = await env.DB.prepare(
 		`INSERT INTO raw_emails (gmail_id, body_sha256, received_at) VALUES (?, ?, ?)
-		 ON CONFLICT(gmail_id) DO NOTHING RETURNING id`
+		 ON CONFLICT (user_id, gmail_id) DO NOTHING RETURNING id`
 	)
 		.bind(input.gmailId, bodySha, receivedAt)
 		.first<{ id: number }>();
@@ -116,9 +116,11 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	if (result.account_last4) {
 		const stored = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'banks'`).first<{ value: string }>();
 		const bank = bankOf(mime.fromAddress, parseBanks(stored?.value ?? null)) ?? 'other';
+		// The subquery in RETURNING reads the table as it was before this INSERT, so on a new
+		// account's first alert kind is NULL. Fine: only 'credit' is tested for below.
 		const acc = await env.DB.prepare(
 			`INSERT INTO accounts (last4, institution) VALUES (?, ?)
-			 ON CONFLICT(institution, last4) DO UPDATE SET last4 = excluded.last4
+			 ON CONFLICT (user_id, institution, last4) DO UPDATE SET last4 = excluded.last4
 			 RETURNING id, (SELECT r.kind FROM accounts r WHERE r.id = COALESCE(accounts.linked_to, accounts.id)) AS kind`
 		)
 			.bind(result.account_last4, bank)
@@ -226,7 +228,7 @@ async function upsertTransaction(db: D1Database, rawEmailId: number, receivedAt:
 	const placeholders = cols.map(() => '?').join(', ');
 	// Reading an email again never un-hides a row or moves it off the account it is on.
 	const keep: Record<string, string> = {
-		ignored: 'MAX(transactions.ignored, excluded.ignored)',
+		ignored: 'GREATEST(transactions.ignored, excluded.ignored)',
 		account_id: 'COALESCE(transactions.account_id, excluded.account_id)'
 	};
 	const updates = cols.map((c) => `${c} = ${keep[c] ?? `excluded.${c}`}`).join(', ');
@@ -234,7 +236,7 @@ async function upsertTransaction(db: D1Database, rawEmailId: number, receivedAt:
 		.prepare(
 			`INSERT INTO transactions (raw_email_id, received_at, ${cols.join(', ')})
 			 VALUES (?, ?, ${placeholders})
-			 ON CONFLICT(raw_email_id) DO UPDATE SET ${updates}
+			 ON CONFLICT (raw_email_id) DO UPDATE SET ${updates}
 			 RETURNING id`
 		)
 		.bind(rawEmailId, receivedAt, ...cols.map((c) => f[c] ?? null))
