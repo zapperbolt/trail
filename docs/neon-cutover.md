@@ -34,7 +34,28 @@ export MIGRATE_URL='<owner connection string>'
 npm run db:migrate
 ```
 
-Expect `applying 0001_baseline.sql` then `up to date`. Running it again prints only `up to date`.
+The Neon project's main branch already has `0001_baseline.sql` applied (from an earlier run), so
+there it must print exactly:
+
+```
+applying 0002_main_catch_up.sql
+up to date
+```
+
+(A database made from nothing prints `applying 0001_baseline.sql` first.) Running it again prints
+only `up to date`. `schema_migrations` keeps a sha256 of each file it applied, and the script stops
+with "has changed since it was applied" if an applied file was edited, or "was applied but is not
+in" if one was removed. Either one: stop, and do not edit `schema_migrations` to get past it.
+
+Required check, as the owner: the columns the app needs are there.
+
+```sql
+SELECT count(*) FROM information_schema.columns
+WHERE table_name IN ('categories','accounts') AND column_name IN ('money_in','is_savings');
+-- expect 2
+```
+
+Anything other than 2: stop. The app reads both columns on every page.
 
 Check the database sorts text by code point, as SQLite did (lists of names and the ISO timestamps
 the app compares as text rely on it):
@@ -86,9 +107,12 @@ Cutover is blocked until this is done and recorded at the bottom of this file.
    ```
    Expect the personal account (never a work account). Fix this before any copy.
 2. **(human)** Reset `rehearsal` from main in the Neon console (Branches → rehearsal → Reset from
-   parent), so it starts migrated and empty. Roles come with the branch; check with the step 3
-   queries. Point `MIGRATE_URL` at the branch's owner URL and run `npm run db:migrate` (expect
-   `up to date`).
+   parent), after main is migrated (step 2), so it starts migrated and empty. Required before every
+   practice copy: the branch holds 3 test users from earlier work, and the copy refuses (or would
+   mix people up) when Neon already has someone under a D1 user's id or email. Roles come with the
+   branch; check with the step 3 queries. Point `MIGRATE_URL` at the branch's owner URL and run
+   `npm run db:migrate` (expect only `up to date`), then the step 2 column check (expect 2) and
+   `SELECT count(*) FROM users;` (expect 0).
 3. Copy the real D1 data into the branch. This is the first run of the wrangler-based reader against
    remote D1, so the clean check table below is what proves it works.
    ```
@@ -111,7 +135,16 @@ Cutover is blocked until this is done and recorded at the bottom of this file.
    under an account); Statement import; Export and backup; Settings (appearance, month starts on pay
    day, category types, banks, invite, passkey, email change, delete-all on a test user, then sign
    in again as that user); Login (code and passkey).
-6. Send one test bank alert to a test user's inbox and confirm it appears as a transaction.
+6. Test alert: do not email one. `cf:dev` runs on localhost, which Cloudflare Email Routing cannot
+   deliver to, and a real alert sent now would go to the live D1 build instead. Hand a made-up
+   alert (no real card or account numbers) straight to the local email handler, addressed to a test
+   user's inbox (Settings shows it), as in the README:
+   ```
+   curl -X POST "http://localhost:8787/cdn-cgi/handler/email?from=ibanking.alert@dbs.com&to=<test user's inbox>" --data-binary @alert.eml
+   ```
+   Confirm it appears in that user's Activity (it lands in "To check": Workers AI is not available
+   locally). Real delivery through Email Routing is checked after deploy, by the test alert in
+   step 5.8.
 7. Any page error is an app bug: fix it, add a test, reset the branch and rehearse again from step 2.
 8. Fill in the Rehearsal record at the end of this file.
 
@@ -124,11 +157,17 @@ and the re-run except through the new deploy. Do not run the copy against a Neon
 been using for hours.
 
 1. Tell people there will be a 15-minute pause (no edits).
-2. **Pause sign-ups and invites** for the whole window, from step 4 until step 9. Send no invites in
-   Settings → People, and ask anyone with an open invite to wait. A person who signs up on the old
-   build after the first copy gets a user id in D1 that the new build can hand to someone else in
-   Neon, and the re-run would then file one person's rows under the other. The copy script refuses
-   to run when it sees such a clash, but the cutover then stops halfway, so avoid it.
+2. **Pause sign-ups, invite redemptions and email changes** for the whole window, from step 4 until
+   step 9, on both builds. Send no new invites in Settings → People, ask anyone with an open invite
+   not to sign in with it yet, and change no one's email (Settings → email change). A person who
+   signs up on the old build after the first copy gets a user id in D1 that the new build can hand
+   to someone else in Neon, and the re-run would then file one person's rows under the other. An
+   email changed in D1 after the first copy is not carried over (the copy never updates a row), and
+   an invite redeemed on the new build makes Neon's invite count drop below D1's. The copy script
+   refuses to run on an id or email clash, but the cutover then stops halfway, so avoid it.
+
+   On the re-copy (step 6) the invites may only go down: revoking an invite in between is fine
+   (D1 then has fewer than Neon, which prints `warn`), but a new invite or a redeemed one is not.
 3. `MIGRATE_URL='<owner connection string>'` is set for Neon main, schema migrated, login role
    verified (steps 1 to 3). Run `npx wrangler whoami` again.
 4. First copy:
@@ -211,5 +250,7 @@ Not yet rehearsed: cutover is blocked until this section is filled in.
 - Copy against real D1 into the branch, check table clean: ____________
 - Isolation smoke test (count = 0): ____________
 - Role verification (`rolsuper` f, `rolbypassrls` f, member of `trail_app` only): ____________
-- Pages clicked through, delete-all then sign-in again, test alert received: ____________
+- Branch held no users after reset (`SELECT count(*) FROM users` = 0): ____________
+- `money_in` / `is_savings` column check (= 2): ____________
+- Pages clicked through, delete-all then sign-in again, made-up alert through the local email handler appeared: ____________
 - Result: ____________

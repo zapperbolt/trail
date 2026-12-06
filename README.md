@@ -152,7 +152,7 @@ in "To check".
 | `src/lib/server/database.ts`, `pg.ts`, `neon.ts` | The Neon connection, behind the same `prepare/bind/run` shape D1 had |
 | `src/lib/payday.ts`, `src/lib/server/period.ts` | When a person's month starts |
 | `src/lib/server/banks.ts` | Built-in banks and their alert senders |
-| `pg/migrations/` | Postgres schema, with row-level security (`npm run db:migrate`) |
+| `pg/migrations/` | Postgres schema, with row-level security (`npm run db:migrate`). Never edit an applied file: add a new one |
 | `migrations/` | The old D1 schema, kept for the rollback build and the copy script's tests |
 | `scripts/d1-to-neon.mjs` | One-time copy of every D1 database into Neon (`docs/neon-cutover.md`) |
 
