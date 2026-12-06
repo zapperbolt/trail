@@ -1,5 +1,5 @@
 -- Trail on one shared Postgres database. The final shape of the old D1
--- migrations 0001–0010, with every person's rows carrying user_id and
+-- migrations 0001–0013, with every person's rows carrying user_id and
 -- row-level security keeping people apart.
 -- Money is always integer minor units. Sign comes from `direction`, never from the amount.
 
@@ -94,6 +94,8 @@ CREATE TABLE accounts (
 	linked_to      bigint,
 	balance_minor  INTEGER,
 	balance_at     TEXT,
+	-- A savings account: a bank account whose money is put aside.
+	is_savings     INTEGER NOT NULL DEFAULT 0,
 	UNIQUE (user_id, institution, last4),
 	UNIQUE (user_id, id),
 	FOREIGN KEY (user_id, linked_to) REFERENCES accounts (user_id, id)
@@ -105,6 +107,10 @@ CREATE TABLE categories (
 	name     TEXT NOT NULL,
 	kind     TEXT NOT NULL DEFAULT 'spend' CHECK (kind IN ('spend','income','both')),
 	color    TEXT,
+	-- What money coming in counts as: earned (the only Income), other (not
+	-- earned), offset (lowers spending, like paid back or cashback). Spending
+	-- categories and Other leave it empty.
+	money_in TEXT CHECK (money_in IN ('earned','other','offset')),
 	UNIQUE (user_id, name),
 	UNIQUE (user_id, id)
 );
@@ -312,13 +318,15 @@ FROM splits s JOIN ledger l ON l.id = s.transaction_id;
 CREATE FUNCTION seed_user() RETURNS void
 	LANGUAGE sql
 	AS $$
-	INSERT INTO categories (name, kind) VALUES
-		('Food & drink', 'spend'), ('Groceries', 'spend'), ('Transport', 'spend'),
-		('Shopping', 'spend'), ('Bills & utilities', 'spend'), ('Entertainment', 'spend'),
-		('Health', 'spend'), ('Other spend', 'spend'),
-		('Salary', 'income'), ('Transfers in', 'income'), ('Refunds', 'both'), ('Other income', 'income'),
-		('Allowance', 'income'), ('Paid back', 'income'), ('Cashback', 'income'),
-		('Cash', 'spend');
+	-- In the order a D1 database got them from migrations 0001–0013 (seed.test.ts checks).
+	INSERT INTO categories (name, kind, money_in) VALUES
+		('Food & drink', 'spend', NULL), ('Groceries', 'spend', NULL), ('Transport', 'spend', NULL),
+		('Shopping', 'spend', NULL), ('Bills & utilities', 'spend', NULL), ('Entertainment', 'spend', NULL),
+		('Health', 'spend', NULL), ('Other', 'both', NULL),
+		('Salary', 'income', 'earned'), ('Transfers in', 'income', 'other'), ('Refunds', 'both', NULL),
+		('Other income', 'income', 'earned'),
+		('Allowance', 'income', 'other'), ('Paid back', 'income', 'offset'), ('Cashback', 'income', 'offset'),
+		('Cash', 'spend', NULL);
 	INSERT INTO settings (key, value)
 		SELECT 'paid_back_category', id::text FROM categories WHERE name = 'Paid back' AND user_id = app_user();
 	$$;
