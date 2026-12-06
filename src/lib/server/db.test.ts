@@ -122,6 +122,12 @@ describe('ingest', () => {
 		await ingestEmail(t, { gmailId: 'a5', raw: email({ id: 'a5', amount: '12.50', to: 'KOPITIAM BEDOK' }), reparse: true });
 		expect(await getRow(t.DB, row.id)).toMatchObject({ amount_minor: 999, counterparty: 'Lunch' });
 	});
+	it('books an amount past 2^31 minor units, as SQLite could', async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'a6', amount: '30,000,000.00', to: 'SHOPEE SG' });
+		expect(row.amount_minor).toBe(3_000_000_000);
+		expect((await searchLedger(t.DB, ANY))[0].amount_minor).toBe(3_000_000_000);
+	});
 });
 
 describe('accounts', () => {
