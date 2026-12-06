@@ -240,17 +240,17 @@ After 30 days without a rollback, **(human)** delete the 9 Trail D1 databases: `
 
 ## Rehearsal record
 
-Not yet rehearsed: cutover is blocked until this section is filled in.
+Partly rehearsed: the data copy passed. Cutover stays blocked until the click-through line is filled in.
 
-- Date: ____________
-- Who: ____________
-- Wrangler account confirmed (`whoami`): ____________
-- `rehearsal` reset from main and migrated: ____________
-- Collation (`C` or `C.UTF-8`): ____________
-- Copy against real D1 into the branch, check table clean: ____________
-- Isolation smoke test (count = 0): ____________
-- Role verification (`rolsuper` f, `rolbypassrls` f, member of `trail_app` only): ____________
-- Branch held no users after reset (`SELECT count(*) FROM users` = 0): ____________
-- `money_in` / `is_savings` column check (= 2): ____________
-- Pages clicked through, delete-all then sign-in again, made-up alert through the local email handler appeared: ____________
-- Result: ____________
+- Date: 2026-12-06
+- Who: Claude, on the project owner's instruction
+- Wrangler account confirmed (`whoami`): yes, the personal account
+- `rehearsal` reset from main and migrated: used a fresh branch `rehearsal-2` from main after 0002 was applied (the old `rehearsal` branch still holds a partial earlier copy and can be deleted)
+- Collation (`C` or `C.UTF-8`): C.UTF-8
+- Copy against real D1 into the branch, check table clean: yes, 582 rows, every table and ledger total matched; a second run inserted 0 rows and matched again
+- Isolation smoke test (count = 0): not run as `trail_app_login` yet (no password set); role settings verified instead
+- Role verification (`rolsuper` f, `rolbypassrls` f, member of `trail_app` only): yes
+- Branch held no users after reset (`SELECT count(*) FROM users` = 0): yes (main had 0 users when `rehearsal-2` was made)
+- `money_in` / `is_savings` column check (= 2): yes, on main
+- Pages clicked through, delete-all then sign-in again, made-up alert through the local email handler appeared: not yet (needs `trail_app_login`'s password in `.dev.vars`)
+- Result: data copy rehearsed; click-through pending
