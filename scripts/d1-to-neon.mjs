@@ -8,7 +8,9 @@
 // run only adds rows that arrived in D1 since the first. After copying it prints
 // a check table (D1 vs Neon row counts per person and table, and each person's
 // ledger amount sum) and exits non-zero on any mismatch. Rows the app adds after
-// deploy are left out of the check (see checkAll).
+// deploy are left out of the check (see checkAll). It refuses to start when the
+// owner is not user 1, when anyone points at trail-u9 (Alfred's), or when Neon
+// already has a different person under a D1 user's id or email.
 //
 // Logs carry table names, user ids and counts only, never row contents.
 import { execFile } from 'node:child_process';
@@ -160,6 +162,26 @@ async function inTransaction(client, fn) {
 const byId = (a, b) => Number(a.id) - Number(b.id);
 
 /**
+ * Stops before writing anything when Neon already has a different person under a
+ * D1 user's id or email: someone signed up on both sides during the switchover
+ * (see "pause sign-ups" in docs/neon-cutover.md). Copying on would file one
+ * person's rows under the other. Names ids only, never addresses.
+ */
+async function refuseOtherPeople(client, users) {
+	const { rows } = await client.query('SELECT id::text AS id, lower(email) AS email FROM users');
+	const emailOf = new Map(rows.map((r) => [Number(r.id), r.email]));
+	const idOf = new Map(rows.map((r) => [r.email, Number(r.id)]));
+	for (const u of users) {
+		const id = Number(u.id);
+		const email = String(u.email).toLowerCase();
+		const there = emailOf.get(id);
+		const other = idOf.get(email);
+		if ((there !== undefined && there !== email) || (other !== undefined && other !== id))
+			throw new Error(`D1 user ${id} is a different person in Neon (user ${other ?? id}): refusing to copy; sign-ups must be paused during the switchover`);
+	}
+}
+
+/**
  * Copies the directory from `monion`, then each person's database, then moves
  * the identity sequences to SEQUENCE_FLOOR (users: past the highest id). `readTable(dbName, table)` returns
  * every row of a D1 table; `client.query(text, params)` runs SQL on Neon as the owner.
@@ -180,6 +202,7 @@ export async function copyAll({ readTable, client, log = console.log, dryRun = f
 	let inserted = 0;
 	let updated = 0;
 	const columns = dryRun ? null : await neonColumns(client);
+	if (!dryRun) await refuseOtherPeople(client, users);
 
 	if (dryRun) for (const t of DIRECTORY) log(`directory ${t}: ${directory[t].length} rows`);
 	else

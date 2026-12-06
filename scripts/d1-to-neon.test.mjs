@@ -307,6 +307,26 @@ describe('copyAll', () => {
 		expect((await client.query('SELECT count(*)::int AS n FROM users')).rows).toEqual([{ n: 0 }]);
 	});
 
+	it('refuses to copy, writing nothing, when Neon has someone else under a D1 id or email', async () => {
+		const { readTable } = fixtures();
+		// Someone signed up on the new build under id 3 while user 3 joined on D1.
+		const client = await neon();
+		await client.query("INSERT INTO users (id, email, inbox) VALUES (3, 'late@example.org', 'late-in@example.org')");
+		const lines = [];
+		const err = await copyAll({ readTable, client, log: (s) => lines.push(s) }).catch((e) => e);
+		expect(err.message).toMatch(/D1 user 3 is a different person in Neon/);
+		expect(err.message).not.toMatch(/example/);
+		expect((await client.query('SELECT count(*)::int AS n FROM users')).rows).toEqual([{ n: 1 }]);
+		// The same address under another id is refused too.
+		const other = await neon();
+		await other.query("INSERT INTO users (id, email, inbox) VALUES (4, 'Friend@Example.com', 'x-in@example.org')");
+		await expect(copyAll({ readTable, client: other, log: quiet })).rejects.toThrow(/D1 user 3 is a different person in Neon \(user 4\)/);
+		// The same person on both sides is fine: that is a re-run.
+		const same = await neon();
+		await copyAll({ readTable, client: same, log: quiet });
+		await expect(copyAll({ readTable, client: same, log: quiet })).resolves.toMatchObject({ inserted: 0 });
+	});
+
 	it('refuses to copy when the slot 0 user is not user 1', async () => {
 		const { dbs, readTable } = fixtures();
 		const client = await neon();
