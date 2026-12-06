@@ -8,10 +8,11 @@ reads it into a transaction: spent or received, amount, merchant or payer, accou
 Anything uncertain lands in a "To check" list.
 
 It runs on Cloudflare Workers and installs to a phone's home screen. On a computer it opens as a
-full-width app with a sidebar; on a phone it is a tab-bar app. Up to ten people can use one
-deployment, each with a database of their own.
+full-width app with a sidebar; on a phone it is a tab-bar app. Up to `MAX_USERS` people (100) can
+use one deployment, sharing one database in which each person sees only their own rows.
 
-Built with SvelteKit 2 (Svelte 5), Tailwind 4, Cloudflare D1, KV, Workers AI and Email Routing.
+Built with SvelteKit 2 (Svelte 5), Tailwind 4, Neon Postgres, Cloudflare KV, Workers AI and Email
+Routing.
 
 ## How it fits together
 
@@ -19,10 +20,10 @@ Built with SvelteKit 2 (Svelte 5), Tailwind 4, Cloudflare D1, KV, Workers AI and
 Bank ──▶ Gmail ──(filter: auto-forward)──▶ alerts-…@trail.gripe
          Cloudflare Email Routing ──▶ Worker email() handler (worker/index.ts)
            1. only known bank senders accepted; anything else bounces
-           2. store raw email first (D1 row + KV body); duplicates ignored
+           2. store raw email first (database row + KV body); duplicates ignored
            3. find every amount → Workers AI picks one + reads merchant/time
            4. gates: every value must literally appear in the email, else "To check"
-           5. D1 transactions (your edits live in user_* columns, never overwritten)
+           5. Postgres transactions (your edits live in user_* columns, never overwritten)
 Phone or computer ──sign in──▶ Home · Activity · Calendar · Insights · Budgets · Accounts · To check · Settings
 ```
 
@@ -93,16 +94,16 @@ Phone or computer ──sign in──▶ Home · Activity · Calendar · Insight
 - **Sign in** with a code emailed to you, or a passkey (Face ID, a fingerprint or a security key).
   The host also has a passcode.
 - **More than one person:** the host invites people by email in Settings. Each person gets a
-  private forwarding address and a database of their own. The host can remove a person (their data
-  is erased and the place freed); anyone can change their email or delete their own account.
+  private forwarding address. Everyone shares one Neon Postgres database, kept apart by row-level
+  security. The host can remove a person (their data is erased and the place freed); anyone can change their email or delete their own account.
   `/privacy` says in plain words what is kept.
 - **Emails to you:** a Monday summary and a nudge at 80% and 100% of the budget, each switched on
   in Settings.
 - **Settings:** light, dark or system appearance, colour themes, hide amounts, a full JSON backup,
   and delete all data.
 
-**Housekeeping.** A cron runs every hour. Each person gets one hour of the night, from 03:00
-Singapore time in the order they joined. It deletes raw email bodies 90 days after a transaction
+**Housekeeping.** A cron runs every hour. Each person gets one hour, from 03:00 Singapore time:
+person `id` runs `(id - 1) % 24` hours after it, so the host keeps 03:00. It deletes raw email bodies 90 days after a transaction
 is confirmed, sends the emails they switched on, and on Sundays writes a backup of the ledger
 without raw emails. Backups go to KV, keeping the last 8, until an R2 bucket is bound: see the
 comment in `wrangler.jsonc`.
@@ -124,9 +125,9 @@ Needs Node 24 or newer.
 
 ```
 npm install
-npm test
-npm run db:migrate:local
-cp .dev.vars.example .dev.vars   # then fill in values
+npm test                         # runs on an in-process Postgres (PGlite); no Neon needed
+cp .dev.vars.example .dev.vars   # then fill in values, including DATABASE_URL (a Neon dev branch)
+MIGRATE_URL='<owner connection string of that branch>' npm run db:migrate
 npm run cf:dev                   # http://localhost:8787
 ```
 
@@ -147,18 +148,26 @@ in "To check".
 | `src/routes/` | Pages and their form actions |
 | `src/lib/server/ledger.ts` | Transactions, categories, accounts, months and totals |
 | `src/lib/server/parse/` | Reading a bank email into a transaction, with sample emails in `fixtures/` |
-| `src/lib/server/tenant.ts` | People, invites, and which database each request may reach |
+| `src/lib/server/tenant.ts` | People, invites, and whose rows each request may reach |
+| `src/lib/server/database.ts`, `pg.ts`, `neon.ts` | The Neon connection, behind the same `prepare/bind/run` shape D1 had |
 | `src/lib/payday.ts`, `src/lib/server/period.ts` | When a person's month starts |
 | `src/lib/server/banks.ts` | Built-in banks and their alert senders |
-| `migrations/` | D1 schema, applied to every person's database |
+| `pg/migrations/` | Postgres schema, with row-level security (`npm run db:migrate`) |
+| `migrations/` | The old D1 schema, kept for the rollback build and the copy script's tests |
+| `scripts/d1-to-neon.mjs` | One-time copy of every D1 database into Neon (`docs/neon-cutover.md`) |
 
 ## Deploy
 
 ```
 npm run build
 npx wrangler deploy
-npm run db:migrate:all   # only when migrations/ changed; do this before deploying
+MIGRATE_URL='<owner connection string>' npm run db:migrate   # only when pg/migrations/ changed; before deploying
 ```
+
+`DATABASE_URL` (the pooled `trail_app_login` connection string) is a Worker secret:
+`npx wrangler secret put DATABASE_URL`. `db:migrate` uses the owner connection string, kept in your
+shell only, never the app's. Moving from the old D1 setup, and rolling back, are in
+`docs/neon-cutover.md`.
 
 `npm run build` writes the SvelteKit worker to `.svelte-kit/cloudflare/_worker.js` (the adapter
 reads `wrangler.adapter.jsonc`). `wrangler deploy` uses `wrangler.jsonc`, whose `main`,
@@ -171,18 +180,20 @@ reads `wrangler.adapter.jsonc`). `wrangler deploy` uses `wrangler.jsonc`, whose 
 |---|---|
 | App | https://trail.gripe (the workers.dev address is switched off) |
 | Cloudflare account | personal, never a work account |
-| Databases | D1 `monion` (binding `DB`): the host's data and the list of people. `trail-u1` to `trail-u9` (`DB1` to `DB9`): one per other person |
+| Database | Neon project `trail` (`aws-ap-southeast-1`): one Postgres database for everyone, reached as `trail_app_login` through `DATABASE_URL`. The old D1 databases (`monion`, `trail-u1` to `trail-u8`) are kept, unbound, for 30 days after cutover as the rollback copy. `trail-u9` is Alfred's, not Trail's |
 | Storage | KV `RAW`: raw email bodies and backups |
 | Inbox address | The host's is the `INBOX_ADDRESS` secret; each person's own is shown in their Settings |
 | Email Routing | `trail.gripe`, with a catch-all rule sending mail to this Worker so every person's address is delivered |
 | Sending email | The `MAIL` send binding. On the free plan it only reaches addresses verified under Email Routing |
-| Secrets | `SESSION_SECRET`, `PASSCODE`, `OWNER_EMAIL`, `INBOX_ADDRESS` (set each with `npx wrangler secret put <NAME>`) |
+| Secrets | `SESSION_SECRET`, `PASSCODE`, `OWNER_EMAIL`, `INBOX_ADDRESS`, `DATABASE_URL` (set each with `npx wrangler secret put <NAME>`) |
+| Vars | `MAX_USERS` in `wrangler.jsonc` (`"100"`): how many people and open invites there can be |
 
 ### People and places
 
 All page, email and cron code runs through `tenantEnv` in `src/lib/server/tenant.ts`, so it can
-only reach the signed-in person's data. The number of places is the number of databases bound in
-`wrangler.jsonc`: `DB` plus every `DBn`.
+only reach the signed-in person's data. Postgres enforces the same thing: every per-person table has
+a `user_id` and a row-level security policy, and the app's role cannot bypass it. The number of
+places is `MAX_USERS` in `wrangler.jsonc`; people plus open invites can't go past it.
 
 To invite someone:
 
@@ -190,15 +201,7 @@ To invite someone:
 2. Invite them in Trail → Settings → People.
 3. They sign in, then set up Gmail forwarding as above with their own address and bank.
 
-To add a place (the code looks for `DB1` to `DB50`):
-
-```
-npx wrangler d1 create trail-u10
-```
-
-Add it to `d1_databases` in `wrangler.jsonc` as `DB10` with the id that prints, add `trail-u10` to
-`db:migrate:all` in `package.json`, run that script, then build and deploy. Cloudflare's free plan
-limits how many D1 databases an account may have, so more than ten places may need the paid plan.
+To allow more people, raise `MAX_USERS` in `wrangler.jsonc`, then build and deploy.
 
 ## Still to do
 
