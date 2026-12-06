@@ -1,30 +1,28 @@
 // Test helper: an in-memory Postgres (PGlite) with every file in pg/migrations
 // applied, behind the same executor shape as production. Only imported by tests.
 //
-// Migrating takes most of a second, so each test worker migrates once and every
-// test database after that is a copy of that data directory.
-import { readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+// Migrating takes most of a second (several when every worker does it at once), so
+// the run migrates once (pgtest-setup.ts) and every test database is a copy of
+// that data directory.
+import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
+import { inject } from 'vitest';
 import { pgDb, type Exec, type PgResult } from './pg';
+import { buildTemplate, migrate } from './pgtemplate';
 
-// From this file, not the working directory, so tests run from anywhere.
-const DIR = fileURLToPath(new URL('../../../pg/migrations/', import.meta.url));
-
-async function migrate(pg: PGlite): Promise<void> {
-	// Migrations run as the superuser, like the migrate script does against Neon.
-	for (const f of readdirSync(DIR).filter((f) => f.endsWith('.sql')).sort()) await pg.exec(readFileSync(DIR + f, 'utf8'));
+declare module 'vitest' {
+	export interface ProvidedContext {
+		/** Where pgtest-setup.ts saved the migrated data directory for this run. */
+		pgTemplate: string;
+	}
 }
 
 let template: Promise<Blob> | undefined;
-/** The migrated data directory, built once per worker. */
+/** The migrated data directory: built once for the whole run by pgtest-setup.ts, or here when that did not run. */
 function migrated(): Promise<Blob> {
 	template ??= (async () => {
-		const pg = await PGlite.create();
-		await migrate(pg);
-		const blob = await pg.dumpDataDir('none');
-		await pg.close();
-		return blob;
+		const path = inject('pgTemplate');
+		return path ? new Blob([readFileSync(path)]) : buildTemplate();
 	})();
 	return template;
 }

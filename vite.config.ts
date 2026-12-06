@@ -5,7 +5,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit()],
 	test: {
-		include: ['src/**/*.test.ts'],
-		environment: 'node'
+		include: ['src/**/*.test.ts', 'scripts/**/*.test.mjs'],
+		environment: 'node',
+		globalSetup: ['src/lib/server/pgtest-setup.ts']
 	}
 });
