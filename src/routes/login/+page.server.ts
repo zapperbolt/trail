@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { clearFailures, isLockedOut, passcodeMatches, recordFailure, startSession } from '$lib/server/session';
-import { checkCode, cleanEmail, ensureOwner, requestCode, userByEmail, validEmail } from '$lib/server/tenant';
+import { checkCode, cleanEmail, ensureOwner, ensureSeeded, requestCode, userByEmail, validEmail } from '$lib/server/tenant';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
@@ -57,6 +57,7 @@ export const actions: Actions = {
 			return fail(401, { usePasscode: true, error: owner ? 'Wrong passcode.' : 'App is not configured yet.' });
 		}
 		await clearFailures(env.RAW, ip);
+		await ensureSeeded(env, owner.id);
 		await startSession(cookies, env.SESSION_SECRET, owner.id);
 		throw redirect(303, '/');
 	}

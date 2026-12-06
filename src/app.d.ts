@@ -7,8 +7,14 @@ declare global {
 		}
 		interface Platform {
 			env: {
-				/** Signed in: this person's database. Signed out: the directory. */
+				/** Signed in: this person's database. Signed out: the directory. Set by withDatabase. */
 				DB: D1Database;
+				/** One person's view of the shared database. Set by withDatabase. */
+				DB_FOR: (userId: number) => D1Database;
+				/** The Neon connection string (a secret). */
+				DATABASE_URL?: string;
+				/** How many accounts and invites there can be at once. */
+				MAX_USERS?: string;
 				RAW: KVNamespace;
 				/** The directory of accounts; set once signed in. */
 				CONTROL: D1Database;

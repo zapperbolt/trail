@@ -20,8 +20,8 @@ export const POST: RequestHandler = async ({ request, platform, url, locals }) =
 	if (!/^[\w-]{10,400}$/.test(id)) throw error(400, 'Bad passkey.');
 	const count = await env.CONTROL.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').bind(locals.user!.id).first<{ n: number }>();
 	if ((count?.n ?? 0) >= MAX_KEYS) throw error(400, 'Remove a passkey before adding another.');
-	// OR IGNORE: an id that is already someone's can never be taken over.
-	await env.CONTROL.prepare('INSERT OR IGNORE INTO passkeys (id, public_key, counter, name, user_id) VALUES (?, ?, 0, ?, ?)')
+	// DO NOTHING: an id that is already someone's can never be taken over.
+	await env.CONTROL.prepare('INSERT INTO passkeys (id, public_key, counter, name, user_id) VALUES (?, ?, 0, ?, ?) ON CONFLICT DO NOTHING')
 		.bind(id, text('publicKey'), text('name').trim().slice(0, 40) || 'This device', locals.user!.id)
 		.run();
 	return json({ ok: true });

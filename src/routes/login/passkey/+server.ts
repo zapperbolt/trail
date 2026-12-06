@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { newChallenge, readClientData, useChallenge, verifyAssertion, type StoredPasskey } from '$lib/server/passkey';
 import { clearFailures, isLockedOut, recordFailure, startSession } from '$lib/server/session';
+import { ensureSeeded } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
 /** What the browser needs to ask the device for a sign-in. */
@@ -32,6 +33,7 @@ export const POST: RequestHandler = async ({ request, platform, url, cookies, ge
 	}
 	await env.DB.prepare('UPDATE passkeys SET counter = ? WHERE id = ?').bind(counter, key.id).run();
 	await clearFailures(env.RAW, ip);
+	await ensureSeeded(env, key.user_id);
 	await startSession(cookies, env.SESSION_SECRET, key.user_id);
 	return json({ ok: true });
 };

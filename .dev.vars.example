@@ -4,3 +4,5 @@ PASSCODE=pick-a-passcode
 OWNER_EMAIL=you@example.com
 # The private address Gmail forwards the host's bank alerts to. Make up a hard-to-guess one.
 INBOX_ADDRESS=alerts-replace-with-random-letters@example.com
+# Neon connection string for the trail_app login role on a Neon dev branch (pooled).
+# DATABASE_URL=<trail_app_login pooled connection string for a Neon dev branch>

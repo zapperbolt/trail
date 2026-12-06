@@ -5,7 +5,7 @@ import { cleanRule } from '$lib/payday';
 import { applyBuiltinCategories, eraseStep, wipeStep } from '$lib/server/maintenance';
 import { SESSION_COOKIE } from '$lib/server/session';
 import { listPasskeys } from '$lib/server/passkey';
-import { confirmEmailChange, controlEnv, invite, listInvites, listUsers, removeUser, requestEmailChange, slots, tenantEnv, uninvite, userByEmail, userById } from '$lib/server/tenant';
+import { confirmEmailChange, controlEnv, invite, listInvites, listUsers, removeUser, requestEmailChange, maxUsers, tenantEnv, uninvite, userByEmail, userById } from '$lib/server/tenant';
 import {
 	addCategory,
 	isCategoryType,
@@ -70,7 +70,7 @@ export const load: PageServerLoad = async ({ platform, locals }) => {
 		? await Promise.all([listUsers(env.CONTROL), listInvites(env.CONTROL)]).then(([users, invites]) => ({
 				users: users.map((u) => ({ email: u.email, admin: !!u.is_admin, since: u.created_at })),
 				invites,
-				places: slots(controlEnv(env)).length
+				places: maxUsers(env)
 			}))
 		: null;
 	return {

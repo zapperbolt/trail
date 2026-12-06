@@ -1,4 +1,4 @@
-// Who has an account, and which database and storage are theirs. Every page,
+// Who has an account, and which part of the database and storage are theirs. Every page,
 // email and nightly job goes through `tenantEnv`, so code written for one
 // person keeps working and can only ever reach that person's data.
 // Relative imports only: worker/index.ts bundles this file.
@@ -7,22 +7,27 @@ import { hmacHex, timingSafeEqual } from './crypto';
 export interface User {
 	id: number;
 	email: string;
-	db_slot: number;
 	inbox: string;
 	is_admin: number;
 	created_at: string;
+	/** Where this person's keys sit in the key-value store: '' for the first account, null for `u<id>:`. */
+	raw_prefix: string | null;
 }
 
 /** The parts of the Worker's environment this file needs. `DB` is the directory. */
 export interface BaseEnv {
 	DB: D1Database;
+	/** One person's view of the shared database. */
+	DB_FOR: (userId: number) => D1Database;
+	/** How many accounts and invites there can be at once. Defaults to 100. */
+	MAX_USERS?: string;
 	RAW: KVNamespace;
 	INBOX_ADDRESS?: string;
 	OWNER_EMAIL?: string;
 	[binding: string]: unknown;
 }
 
-const COLS = 'id, email, db_slot, inbox, is_admin, created_at';
+const COLS = 'id, email, inbox, is_admin, created_at, raw_prefix';
 export const cleanEmail = (s: string) => s.trim().toLowerCase();
 const EMAIL = /^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 export const validEmail = (s: string) => s.length <= 120 && EMAIL.test(s);
@@ -33,28 +38,34 @@ export const userByInbox = (db: D1Database, inbox: string) => db.prepare(`SELECT
 export const listUsers = async (db: D1Database) => (await db.prepare(`SELECT ${COLS} FROM users ORDER BY id`).all<User>()).results;
 
 /**
- * The person who set Trail up becomes the first account, on the database and
- * address they already use. Does nothing once anyone exists.
+ * The person who set Trail up becomes the first account, on the address and
+ * storage keys they already use. Does nothing once anyone exists.
  */
 export async function ensureOwner(env: BaseEnv): Promise<void> {
 	const email = cleanEmail(env.OWNER_EMAIL ?? '');
 	const inbox = cleanEmail(env.INBOX_ADDRESS ?? '');
 	if (!email || !inbox) return;
-	await env.DB.prepare(
-		`INSERT INTO users (email, db_slot, inbox, is_admin) SELECT ?1, 0, ?2, 1 WHERE NOT EXISTS (SELECT 1 FROM users)`
+	const owner = await env.DB.prepare(
+		`INSERT INTO users (email, inbox, is_admin, raw_prefix) SELECT ?1, ?2, 1, '' WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id`
 	)
 		.bind(email, inbox)
-		.run();
+		.first<{ id: number }>();
+	if (owner) await ensureSeeded(env, owner.id);
 }
 
-/** Database slots this deployment has: 0 is `DB`, n is the binding `DBn`. */
-export function slots(env: BaseEnv): number[] {
-	const out = [0];
-	for (let n = 1; n <= 50; n++) if (env[`DB${n}`]) out.push(n);
-	return out;
-}
+/**
+ * Gives a person their starting categories and settings unless they have them.
+ * Safe to repeat, so an account whose first seeding failed is mended at its next sign-in.
+ * `paid_back_category` is written last by seed_user(), in the same transaction.
+ */
+export const ensureSeeded = (env: BaseEnv, userId: number) =>
+	env.DB_FOR(userId).prepare(`SELECT seed_user() WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'paid_back_category')`).run();
 
-const slotDb = (env: BaseEnv, slot: number) => (slot === 0 ? env.DB : (env[`DB${slot}`] as D1Database | undefined));
+/** How many accounts and invites there can be at once: MAX_USERS if it is a whole number above 0, else 100. */
+export const maxUsers = (env: { MAX_USERS?: string }) => {
+	const n = Number(env.MAX_USERS?.trim() || NaN);
+	return Number.isSafeInteger(n) && n > 0 ? n : 100;
+};
 
 /** A view of the key-value store that can only see keys under one prefix. */
 function prefixedKv(kv: KVNamespace, prefix: string): KVNamespace {
@@ -75,13 +86,11 @@ function prefixedKv(kv: KVNamespace, prefix: string): KVNamespace {
  * The directory stays reachable as `CONTROL` for sign-in and invites.
  */
 export function tenantEnv<E extends BaseEnv>(env: E, user: User): E & { CONTROL: D1Database; CONTROL_KV: KVNamespace } {
-	const db = slotDb(env, user.db_slot);
-	if (!db) throw new Error(`no database for slot ${user.db_slot}`);
 	// Object.create: every other binding is read through from the real environment.
 	return Object.assign(Object.create(env), {
-		DB: db,
+		DB: env.DB_FOR(user.id),
 		// The first account keeps the keys it already had.
-		RAW: user.db_slot === 0 ? env.RAW : prefixedKv(env.RAW, `u${user.id}:`),
+		RAW: user.raw_prefix === '' ? env.RAW : prefixedKv(env.RAW, user.raw_prefix ?? `u${user.id}:`),
 		CONTROL: env.DB,
 		CONTROL_KV: env.RAW,
 		INBOX_ADDRESS: user.inbox,
@@ -105,24 +114,24 @@ export async function invite(env: BaseEnv, raw: string): Promise<string | null> 
 	if (!validEmail(email)) return 'Enter an email address.';
 	if (await userByEmail(env.DB, email)) return 'That person already has an account.';
 	const [users, invites] = await Promise.all([listUsers(env.DB), listInvites(env.DB)]);
-	if (users.length + invites.length >= slots(env).length) return 'Every place is taken.';
-	await env.DB.prepare('INSERT OR IGNORE INTO invites (email) VALUES (?)').bind(email).run();
+	if (users.length + invites.length >= maxUsers(env)) return 'Every place is taken.';
+	await env.DB.prepare('INSERT INTO invites (email) VALUES (?) ON CONFLICT DO NOTHING').bind(email).run();
 	return null;
 }
 
 export const uninvite = (db: D1Database, email: string) => db.prepare('DELETE FROM invites WHERE email = ?').bind(cleanEmail(email)).run();
 
-/** Makes the account for an invited address: a free database and a private forwarding address. */
+/** Makes the account for an invited address: a private forwarding address and the starting categories. */
 async function createUser(env: BaseEnv, email: string): Promise<User | null> {
-	const taken = new Set((await listUsers(env.DB)).map((u) => u.db_slot));
-	const slot = slots(env).find((s) => !taken.has(s));
 	const domain = (env.INBOX_ADDRESS ?? '').split('@')[1];
-	if (slot === undefined || !domain) return null;
+	if (!domain) return null;
 	const tag = [...crypto.getRandomValues(new Uint8Array(6))].map((b) => b.toString(16).padStart(2, '0')).join('');
-	const user = await env.DB.prepare(`INSERT INTO users (email, db_slot, inbox) VALUES (?, ?, ?) RETURNING ${COLS}`)
-		.bind(email, slot, `alerts-${tag}@${domain}`)
+	const user = await env.DB.prepare(`INSERT INTO users (email, inbox) VALUES (?, ?) RETURNING ${COLS}`)
+		.bind(email, `alerts-${tag}@${domain}`)
 		.first<User>();
+	// The invite goes before seeding: if seeding fails, signing in again finds the account and mends it.
 	await env.DB.prepare('DELETE FROM invites WHERE email = ?').bind(email).run();
+	if (user) await ensureSeeded(env, user.id);
 	return user;
 }
 
@@ -212,7 +221,10 @@ export async function checkCode(env: BaseEnv, secret: string, rawEmail: string, 
 	const email = cleanEmail(rawEmail);
 	if (!(await redeem(env, secret, email, 'code', rawCode, now))) return null;
 	const user = await userByEmail(env.DB, email);
-	if (user) return user;
+	if (user) {
+		await ensureSeeded(env, user.id);
+		return user;
+	}
 	const invited = await env.DB.prepare('SELECT email FROM invites WHERE email = ?').bind(email).first();
 	return invited ? createUser(env, email) : null;
 }
@@ -234,8 +246,8 @@ export async function requestEmailChange(env: BaseEnv, secret: string, user: Use
 export async function confirmEmailChange(env: BaseEnv, secret: string, user: User, raw: string, code: string, now = new Date()): Promise<boolean> {
 	const email = cleanEmail(raw);
 	if (!(await redeem(env, secret, email, `change${user.id}`, code, now))) return false;
-	// OR IGNORE: if someone took the address in the meantime, nothing changes.
-	const r = await env.DB.prepare('UPDATE OR IGNORE users SET email = ? WHERE id = ?').bind(email, user.id).run();
+	// If someone took the address in the meantime, nothing changes.
+	const r = await env.DB.prepare('UPDATE users SET email = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?1)').bind(email, user.id).run();
 	return (r.meta.changes ?? 0) > 0;
 }
 
