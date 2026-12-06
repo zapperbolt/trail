@@ -7,6 +7,12 @@ describe('translatePlaceholders', () => {
 	it('a bare ? after ?3 is 4', () => expect(translatePlaceholders('?3, ?, ?1')).toBe('$3, $4, $1'));
 	it('ignores ? inside literals', () => expect(translatePlaceholders("x LIKE 'what?' AND y = ?")).toBe("x LIKE 'what?' AND y = $1"));
 	it('handles escaped quotes', () => expect(translatePlaceholders("x = 'it''s?' AND y = ?")).toBe("x = 'it''s?' AND y = $1"));
+	it('an apostrophe in a -- comment does not hide later placeholders', () =>
+		expect(translatePlaceholders("a = ?,\n -- the parser's guess\n b = ?")).toBe("a = $1,\n -- the parser's guess\n b = $2"));
+	it('a ? inside a -- comment is not counted', () =>
+		expect(translatePlaceholders('a = ? -- why?\n AND b = ?')).toBe('a = $1 -- why?\n AND b = $2'));
+	it('a ? or apostrophe inside a /* */ comment is not counted', () =>
+		expect(translatePlaceholders("a = ? /* it's? */ AND b = ?")).toBe("a = $1 /* it's? */ AND b = $2"));
 });
 
 describe('coerceRow', () => {

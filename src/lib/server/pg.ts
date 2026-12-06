@@ -15,14 +15,23 @@ export interface PgResult {
 /** Runs the statements in one transaction. A non-null userId is set as `app.user_id` first. */
 export type Exec = (statements: { text: string; params: unknown[] }[], userId: number | null) => Promise<PgResult[]>;
 
-/** `?NNN` becomes `$NNN`; a bare `?` becomes one more than the highest number so far. */
+/**
+ * `?NNN` becomes `$NNN`; a bare `?` becomes one more than the highest number so far.
+ * Quoted literals and `--` / `/* *\/` comments are copied as they are.
+ */
 export function translatePlaceholders(sql: string): string {
 	let out = '';
 	let inQuote = false;
 	let max = 0;
 	for (let i = 0; i < sql.length; i++) {
 		const c = sql[i];
-		if (c === "'") {
+		if (!inQuote && (sql.startsWith('--', i) || sql.startsWith('/*', i))) {
+			const close = c === '-' ? '\n' : '*/';
+			const end = sql.indexOf(close, i + 2);
+			const stop = end === -1 ? sql.length : end + (c === '-' ? 0 : 2);
+			out += sql.slice(i, stop);
+			i = stop - 1;
+		} else if (c === "'") {
 			// An escaped quote ('') toggles twice, which leaves the state unchanged.
 			inQuote = !inQuote;
 			out += c;
