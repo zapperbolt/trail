@@ -2,6 +2,7 @@ import { redirect, type Handle } from '@sveltejs/kit';
 import { SESSION_COOKIE, SESSION_DAYS, startSession, verifySession } from '$lib/server/session';
 import { DEFAULT_RULE } from '$lib/payday';
 import { readPayRule, withPayRule } from '$lib/server/period';
+import { withDatabase } from '$lib/server/database';
 import { tenantEnv, userById } from '$lib/server/tenant';
 
 // Only signing in is reachable without a session. Bank alerts arrive by
@@ -9,19 +10,30 @@ import { tenantEnv, userById } from '$lib/server/tenant';
 const PUBLIC = [/^\/login\/?$/, /^\/login\/passkey\/?$/, /^\/privacy\/?$/];
 
 export const handle: Handle = async ({ event, resolve }) => {
-	const env = event.platform?.env;
+	const env = event.platform?.env ? withDatabase(event.platform.env) : undefined;
 	const session = env ? await verifySession(env.SESSION_SECRET, event.cookies.get(SESSION_COOKIE)) : null;
 	// The account must still exist: removing a person signs them out everywhere.
-	const user = session && env ? await userById(env.DB, session.userId).catch(() => null) : null;
+	// Only a missing account signs out; a database that can't be reached is said plainly.
+	let user: Awaited<ReturnType<typeof userById>> = null;
+	try {
+		user = session && env ? await userById(env.DB, session.userId) : null;
+	} catch (err) {
+		// The kind only: messages can carry hosts or values.
+		console.error('[db] unavailable', { kind: err instanceof Error ? err.name : typeof err });
+		return new Response("Trail can't reach its database right now. Try again in a minute.", {
+			status: 503,
+			headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'retry-after': '60' }
+		});
+	}
 	event.locals.authed = !!user;
 	event.locals.user = user ? { id: user.id, email: user.email, admin: !!user.is_admin } : null;
 
 	const isPublic = PUBLIC.some((re) => re.test(event.url.pathname));
 	if (!isPublic && !user) throw redirect(303, '/login');
 
-	if (user && env && event.platform) {
-		// From here on every page sees only this person's database and storage.
-		event.platform = { ...event.platform, env: tenantEnv(env, user) };
+	// Signed out, pages (sign-in) see the directory; signed in, only this person's database and storage.
+	if (env && event.platform) event.platform = { ...event.platform, env: user ? tenantEnv(env, user) : env };
+	if (user && env) {
 		// Renew about weekly, so someone who keeps using the app is never signed out.
 		const age = SESSION_DAYS * 86_400 - (session!.exp - Date.now() / 1000);
 		if (age > 7 * 86_400) await startSession(event.cookies, env.SESSION_SECRET, user.id);
