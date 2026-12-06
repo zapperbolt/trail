@@ -41,7 +41,7 @@ import {
 	uncategorised
 } from './ledger';
 import { totals } from './balances';
-import { applyBuiltinCategories, exportAll, markCardPayments, wipeStep } from './maintenance';
+import { applyBuiltinCategories, exportAll, markCardPayments, runScheduled, wipeStep } from './maintenance';
 import { parseStatement } from './statement';
 import { importRows, statusOf } from './statement-import';
 import { closeTestDbs } from './pgtest';
@@ -127,6 +127,34 @@ describe('ingest', () => {
 		const row = await t.ingest({ id: 'a6', amount: '30,000,000.00', to: 'SHOPEE SG' });
 		expect(row.amount_minor).toBe(3_000_000_000);
 		expect((await searchLedger(t.DB, ANY))[0].amount_minor).toBe(3_000_000_000);
+	});
+});
+
+describe('nightly purge', () => {
+	it('removes due bodies from KV and the database in one update, and leaves the rest', async () => {
+		const t = await setup();
+		const now = new Date('2026-12-08T00:00:00.000Z');
+		for (let i = 1; i <= 4; i++) {
+			await t.RAW.put(`raw:${i}`, 'body');
+			await t.DB.prepare(
+				`INSERT INTO raw_emails (gmail_id, body_sha256, received_at, raw_ref, purge_after) VALUES (?, 'h', '2026-12-01T00:00:00.000Z', ?, ?)`
+			)
+				.bind(`g${i}`, `raw:${i}`, i <= 3 ? '2026-12-07T00:00:00.000Z' : '2026-12-09T00:00:00.000Z')
+				.run();
+		}
+		const updates: string[] = [];
+		const prepare = t.DB.prepare.bind(t.DB);
+		const DB = { ...t.DB, prepare: (sql: string) => (/^\s*UPDATE raw_emails/.test(sql) && updates.push(sql), prepare(sql)), batch: t.DB.batch.bind(t.DB) } as D1Database;
+		await runScheduled({ DB, RAW: t.RAW }, now);
+		expect(updates).toHaveLength(1);
+		const left = await t.DB.prepare('SELECT gmail_id, raw_ref FROM raw_emails ORDER BY gmail_id').all();
+		expect(left.results).toEqual([
+			{ gmail_id: 'g1', raw_ref: null },
+			{ gmail_id: 'g2', raw_ref: null },
+			{ gmail_id: 'g3', raw_ref: null },
+			{ gmail_id: 'g4', raw_ref: 'raw:4' }
+		]);
+		expect((await t.RAW.list({ prefix: 'raw:' })).keys.map((k) => k.name)).toEqual(['raw:4']);
 	});
 });
 

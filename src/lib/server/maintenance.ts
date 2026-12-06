@@ -38,10 +38,13 @@ async function purgeRawBodies(env: MaintenanceEnv, now = new Date()): Promise<nu
 	)
 		.bind(now.toISOString(), STEP)
 		.all<{ id: number; raw_ref: string }>();
-	for (const r of due.results) {
-		await env.RAW.delete(r.raw_ref);
-		await env.DB.prepare('UPDATE raw_emails SET raw_ref = NULL WHERE id = ?').bind(r.id).run();
-	}
+	if (due.results.length === 0) return 0;
+	for (const r of due.results) await env.RAW.delete(r.raw_ref);
+	// One statement, not one per row: every database call is a subrequest, and a
+	// Worker run has only 50 of them.
+	await env.DB.prepare('UPDATE raw_emails SET raw_ref = NULL WHERE id IN (SELECT jsonb_array_elements_text(?::jsonb)::bigint)')
+		.bind(JSON.stringify(due.results.map((r) => r.id)))
+		.run();
 	return due.results.length;
 }
 
