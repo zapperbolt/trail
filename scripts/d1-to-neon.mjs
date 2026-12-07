@@ -316,7 +316,9 @@ const run = promisify(execFile);
 /** Production D1 access: one SQL statement on a remote D1 database through wrangler. */
 export async function wranglerQuery(dbName, sql) {
 	if (!/^[a-z0-9-]+$/.test(dbName)) throw new Error(`unexpected database name ${JSON.stringify(dbName)}`);
-	const { stdout } = await run('npx', ['wrangler', 'd1', 'execute', dbName, '--remote', '--json', '--command', sql], {
+	// The project's own wrangler, run by node itself: `npx` is a .cmd on Windows, which execFile cannot start.
+	const wrangler = fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js', import.meta.url));
+	const { stdout } = await run(process.execPath, [wrangler, 'd1', 'execute', dbName, '--remote', '--json', '--command', sql], {
 		maxBuffer: 1024 * 1024 * 1024
 	});
 	try {

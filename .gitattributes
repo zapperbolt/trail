@@ -1,0 +1,2 @@
+# Migration files are hashed byte for byte (scripts/pg-migrate.mjs): keep LF on every machine.
+pg/migrations/*.sql text eol=lf
