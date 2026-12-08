@@ -34,16 +34,18 @@ export MIGRATE_URL='<owner connection string>'
 npm run db:migrate
 ```
 
-The Neon project's main branch already has `0001_baseline.sql` applied (from an earlier run), so
-there it must print exactly:
+The Neon project's main branch already has `0001_baseline.sql` and `0002_main_catch_up.sql` applied
+(0002 on 2026-12-06, see the Rehearsal record), so there it must print exactly:
 
 ```
-applying 0002_main_catch_up.sql
+applying 0003_sign_in_limits.sql
+applying 0004_email_templates.sql
 up to date
 ```
 
-(A database made from nothing prints `applying 0001_baseline.sql` first.) Running it again prints
-only `up to date`. `schema_migrations` keeps a sha256 of each file it applied, and the script stops
+(A database made from nothing prints `applying 0001_baseline.sql` and
+`applying 0002_main_catch_up.sql` first.) If it prints `applying 0002_main_catch_up.sql` on main,
+stop: main is not in the state this file describes. Running it again prints only `up to date`. `schema_migrations` keeps a sha256 of each file it applied, and the script stops
 with "has changed since it was applied" if an applied file was edited, or "was applied but is not
 in" if one was removed. Either one: stop, and do not edit `schema_migrations` to get past it.
 
@@ -56,6 +58,24 @@ WHERE table_name IN ('categories','accounts') AND column_name IN ('money_in','is
 ```
 
 Anything other than 2: stop. The app reads both columns on every page.
+
+And what 0003 and 0004 add is there:
+
+```sql
+SELECT to_regclass('auth_limits') IS NOT NULL AS limits,
+       to_regclass('email_templates') IS NOT NULL AS templates,
+       to_regclass('email_template_sightings') IS NOT NULL AS sightings,
+       (SELECT count(*) FROM information_schema.columns
+        WHERE table_name = 'users' AND column_name = 'session_epoch') AS epoch;
+-- expect: t | t | t | 1
+```
+
+Anything else: stop. Sign-in reads `auth_limits` and `users.session_epoch` before anyone is signed
+in, and reading an alert looks in `email_templates`. None of the three new tables has row-level
+security, on purpose: `auth_limits` is read before sign-in (like `login_codes`), `email_templates`
+holds only wording two different people have taught, and `email_template_sightings` holds a hash of
+wording one person has taught, with that person's id. The copy script does not touch any of them;
+all start empty.
 
 Check the database sorts text by code point, as SQLite did (lists of names and the ISO timestamps
 the app compares as text rely on it):
@@ -111,8 +131,12 @@ Cutover is blocked until this is done and recorded at the bottom of this file.
    practice copy: the branch holds 3 test users from earlier work, and the copy refuses (or would
    mix people up) when Neon already has someone under a D1 user's id or email. Roles come with the
    branch; check with the step 3 queries. Point `MIGRATE_URL` at the branch's owner URL and run
-   `npm run db:migrate` (expect only `up to date`), then the step 2 column check (expect 2) and
-   `SELECT count(*) FROM users;` (expect 0).
+   `npm run db:migrate` (expect only `up to date`), then the step 2 checks (columns: expect 2;
+   0003 and 0004: expect `t | t | t | 1`) and `SELECT count(*) FROM users;` (expect 0).
+
+   A branch made before main had 0003 and 0004 (`rehearsal-2` is one) prints
+   `applying 0003_sign_in_limits.sql` and `applying 0004_email_templates.sql` here instead. That is
+   fine on a rehearsal branch and keeps the data already copied into it.
 3. Copy the real D1 data into the branch. This is the first run of the wrangler-based reader against
    remote D1, so the clean check table below is what proves it works.
    ```
@@ -237,6 +261,11 @@ After 30 days without a rollback, **(human)** delete the 9 Trail D1 databases: `
 - Sign-in codes sent before cutover stop working (ask for a new one).
 - The nightly job now gives each person the hour `(id - 1) % 24` after 03:00 Singapore time, instead
   of one hour each in the order they joined. The host keeps 03:00.
+- Wrong sign-in tries and used passkey challenges are counted in Postgres (`auth_limits`), no longer
+  in the key-value store. Counts held there at cutover are not carried over, so an address that was
+  locked out gets a fresh five tries.
+- Learned alert formats (`email_templates`) start empty: nothing in D1 feeds them. A format is
+  learned only once two different people have confirmed an alert in it.
 
 ## Rehearsal record
 
@@ -252,5 +281,6 @@ Partly rehearsed: the data copy passed. Cutover stays blocked until the click-th
 - Role verification (`rolsuper` f, `rolbypassrls` f, member of `trail_app` only): yes
 - Branch held no users after reset (`SELECT count(*) FROM users` = 0): yes (main had 0 users when `rehearsal-2` was made)
 - `money_in` / `is_savings` column check (= 2): yes, on main
+- Schema at the time: 0001 and 0002 only. 0003 and 0004 were written afterwards, so the copy was not rehearsed against them and the 0003/0004 check (`t | t | t | 1`) has not been run anywhere. Migrate the branch (step 4.2) before the click-through
 - Pages clicked through, delete-all then sign-in again, made-up alert through the local email handler appeared: not yet (needs `trail_app_login`'s password in `.dev.vars`)
 - Result: data copy rehearsed; click-through pending
