@@ -10,7 +10,7 @@
 		<section>
 			<h2 class="font-semibold">Who runs this</h2>
 			<p class="mt-1 text-muted">
-				This copy of Trail is run by the person who invited you, on their own Cloudflare account. It is not a company service. They are responsible for it, so ask them anything about your data.
+				This copy of Trail is run by the person who invited you, on their own Cloudflare and Neon accounts. It is not a company service. They are responsible for it, so ask them anything about your data.
 			</p>
 		</section>
 		<section>
@@ -26,13 +26,13 @@
 		<section>
 			<h2 class="font-semibold">Where it is kept</h2>
 			<p class="mt-1 text-muted">
-				In a database of your own on the host's Cloudflare account. Other people using this copy cannot see it. The host does not see it in the app, but as the account owner they have technical access to everything stored there, so only join a copy run by someone you trust.
+				In one database shared by everyone using this copy, on the host's Neon account, with original emails and backups on the host's Cloudflare account. The database keeps each person's rows apart, so other people using this copy cannot see yours. The host does not see it in the app, but as the account owner they have technical access to everything stored there, so only join a copy run by someone you trust.
 			</p>
 		</section>
 		<section>
 			<h2 class="font-semibold">Who else sees it</h2>
 			<ul class="mt-1 list-disc space-y-1 pl-5 text-muted">
-				<li>Cloudflare stores and processes the data as the hosting provider.</li>
+				<li>Cloudflare runs the app and stores original emails and backups. Neon stores the database. Both act as hosting providers.</li>
 				<li>An alert in an unfamiliar layout is read once by an AI model that runs on the same Cloudflare account. "Guess categories" sends shop names only, never amounts.</li>
 				<li>Nothing is sold, shared with advertisers or used for tracking. There are no analytics.</li>
 			</ul>

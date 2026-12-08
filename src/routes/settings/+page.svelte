@@ -288,7 +288,7 @@
 {#if data.people}
 	<section class="card p-4">
 		<div class="flex items-center gap-2"><Icon name="home" size={18} /><h2 class="flex-1 font-semibold">People</h2><span class="text-xs text-muted">{data.people.users.length + data.people.invites.length} of {data.people.places} places</span></div>
-		<p class="mt-1 text-sm text-muted">Each person gets a database of their own. Nobody sees anyone else's money, you included.</p>
+		<p class="mt-1 text-sm text-muted">Everyone's data is in one database, which keeps each person's rows apart. Nobody sees anyone else's money, you included.</p>
 		<ul class="mt-2 divide-y divide-line text-sm">
 			{#each data.people.users as u (u.email)}
 				<li class="flex items-center justify-between gap-3 py-2">
@@ -565,9 +565,9 @@
 	<ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-muted">
 		<li>Trail only sees emails you forward to its address. It never signs in to your bank or to Gmail, and it cannot move money.</li>
 		{#if data.me.admin}
-			<li>Everything is stored in your own Cloudflare account. Nothing is shared with anyone else, and there are no trackers.</li>
+			<li>Everything is stored in your own Neon database and your own Cloudflare account. Nothing is shared with anyone else, and there are no trackers.</li>
 		{:else}
-			<li>Your data is in a database of its own, on the Cloudflare account of whoever invited you. Other people here cannot see it. The host runs the account, so trust them as you would anyone holding your data.</li>
+			<li>Your data is in a database shared by everyone here, on the Neon and Cloudflare accounts of whoever invited you. The database keeps each person's rows apart, so other people here cannot see yours. The host runs the accounts, so trust them as you would anyone holding your data.</li>
 		{/if}
 		<li>Standard DBS alerts are read by Trail itself. Any other layout is read once by an AI model on your Cloudflare account.</li>
 		<li>
