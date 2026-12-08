@@ -1,12 +1,13 @@
-// Shared alert patterns (email_templates): learned when someone confirms an alert,
+// Shared alert patterns (email_templates): learned when someone confirms an alert, or
+// when the AI model's reading of one passes every gate, and
 // used to read later alerts in that format for everyone. See parse/template.ts.
 // Wording is written there only once two different people have taught it; until then
 // only its hash is kept (email_template_sightings), so one person's name next to a
 // payee never reaches the shared table.
 // Relative imports only: ingest.ts is bundled from worker/index.ts.
 import { sha256Hex } from './crypto';
-import { findAmountCandidates, parseBankEmail } from './parse';
-import { learnTemplate, readTemplates, type Template } from './parse/template';
+import { findAmountCandidates, parseBankEmail, type ParsedEmail } from './parse';
+import { learnTemplate, readTemplates, type Confirmed, type Template } from './parse/template';
 
 /** A pattern is written, and used, once this many different people have taught it. */
 export const ACTIVE_FROM = 2;
@@ -94,19 +95,55 @@ export async function learnFromRow(env: { DB: D1Database; RAW: KVNamespace }, tr
 	// The app files money in as a refund, or back as plain money in, by its category.
 	// That says nothing about the alert, so a refund is taught only when the alert was read as one.
 	const filed = (row.direction === 'refund') !== (row.parsed_direction === 'refund');
-	const t = learnTemplate({
-		fromAddress: mime.fromAddress,
-		subject: mime.subject,
-		body,
-		direction: filed ? null : row.direction,
-		amount_minor: row.amount_minor,
-		currency: row.currency,
-		counterparty: row.counterparty,
-		last4: row.last4
-	});
+	const taught = await teach(
+		env.DB,
+		{
+			fromAddress: mime.fromAddress,
+			subject: mime.subject,
+			body,
+			direction: filed ? null : row.direction,
+			amount_minor: row.amount_minor,
+			currency: row.currency,
+			counterparty: row.counterparty,
+			last4: row.last4
+		},
+		row.body_sha256
+	);
+	return disabled ? 'disabled' : taught ? 'learned' : 'skipped';
+}
+
+/**
+ * Called when an alert has just been booked from the AI model's reading with nothing
+ * left to check: the reading passed every gate and the alert is not a likely duplicate.
+ * It teaches the same way a confirmed row does, so a format the model reads well stops
+ * needing the model once two different people have had it read. Never changes the
+ * transaction, and never switches a pattern off: only an owner's correction does that.
+ */
+export async function learnFromRead(db: D1Database, parsed: ParsedEmail, bodySha256: string): Promise<boolean> {
+	const { mime, body, result } = parsed;
+	if (result.parse_path !== 'ai' || result.needs_review) return false;
+	return teach(
+		db,
+		{
+			fromAddress: mime.fromAddress,
+			subject: mime.subject,
+			body,
+			direction: result.direction,
+			amount_minor: result.amount_minor,
+			currency: result.currency,
+			counterparty: result.counterparty,
+			last4: result.account_last4
+		},
+		bodySha256
+	);
+}
+
+/** Counts this person towards the pattern an alert teaches. True when the alert teaches one. */
+async function teach(db: D1Database, confirmed: Confirmed, bodySha256: string): Promise<boolean> {
+	const t = learnTemplate(confirmed);
 	if (t) {
 		const wording = [t.sender, t.subject, t.direction, t.payee_before, t.payee_after, t.last4_before];
-		const known = await env.DB.prepare(
+		const known = await db.prepare(
 			`SELECT id FROM email_templates
 			 WHERE sender = ? AND subject = ? AND direction = ? AND payee_before = ? AND payee_after = ? AND last4_before = ?`
 		)
@@ -117,7 +154,7 @@ export async function learnFromRow(env: { DB: D1Database; RAW: KVNamespace }, tr
 			// Only the hash is kept until someone else teaches the same wording. The first
 			// person's row is left as it was, so teaching it again never counts as a second.
 			const key = await sha256Hex(JSON.stringify(wording));
-			const first = await env.DB.prepare(
+			const first = await db.prepare(
 				`INSERT INTO email_template_sightings (wording_sha256) VALUES (?)
 				 ON CONFLICT (wording_sha256) DO UPDATE SET wording_sha256 = excluded.wording_sha256
 				 RETURNING (user_id <> app_user()) AS other`
@@ -125,18 +162,18 @@ export async function learnFromRow(env: { DB: D1Database; RAW: KVNamespace }, tr
 				.bind(key)
 				.first<{ other: boolean }>();
 			if (first?.other) {
-				await env.DB.prepare(
+				await db.prepare(
 					`INSERT INTO email_templates (sender, subject, direction, payee_before, payee_after, last4_before, seen, last_body)
 					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 					 ON CONFLICT (sender, subject, direction, payee_before, payee_after, last4_before) DO NOTHING`
 				)
-					.bind(...wording, ACTIVE_FROM, row.body_sha256)
+					.bind(...wording, ACTIVE_FROM, bodySha256)
 					.run();
-				await env.DB.prepare('DELETE FROM email_template_sightings WHERE wording_sha256 = ?').bind(key).run();
+				await db.prepare('DELETE FROM email_template_sightings WHERE wording_sha256 = ?').bind(key).run();
 			}
 		}
 	}
-	return disabled ? 'disabled' : t ? 'learned' : 'skipped';
+	return !!t;
 }
 
 /**

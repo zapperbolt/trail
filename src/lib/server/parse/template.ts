@@ -1,5 +1,5 @@
-// Alert formats learned from alerts the owner confirmed, so the next alert in the
-// same format is read without the AI model.
+// Alert formats learned from alerts the owner confirmed, or that the AI model read
+// with nothing left to check, so the next alert in the same format is read without it.
 //
 // A pattern keeps only the bank's own wording: a few words right before and after
 // the payee, and right before the account's last four digits, with every digit as

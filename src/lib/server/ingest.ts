@@ -6,7 +6,7 @@ import { builtinCategory, builtinIncomeCategory, categoryFits, isAtmWithdrawal }
 import { findAmountCandidates, parseBankEmail, type ParsedEmail } from './parse';
 import { hasUnreadAmount } from './parse/candidates';
 import type { AiRunner } from './parse/extract';
-import { templatesFor } from './templates';
+import { learnFromRead, templatesFor } from './templates';
 
 export interface IngestEnv {
 	DB: D1Database;
@@ -226,6 +226,13 @@ async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, pars
 
 	const status = needsReview ? 'review' : 'parsed';
 	await setStatus(env.DB, rawEmailId, status);
+	// A reading by the model with nothing left to check teaches the shared alert patterns,
+	// so the format stops needing the model. Never in the way of booking.
+	if (!needsReview) {
+		await learnFromRead(env.DB, parsed, bodySha).catch((e) =>
+			console.error('[ingest] learning a pattern failed', { kind: e instanceof Error ? e.name : typeof e })
+		);
+	}
 	return { status, rawEmailId, transactionId };
 }
 

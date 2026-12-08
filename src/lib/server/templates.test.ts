@@ -24,7 +24,14 @@ const email = (id: string, amount: string, payee: string, card = '9876') =>
 		''
 	].join('\r\n');
 
-async function world() {
+/** A model that reads the made-up format above, as sure of itself as `confidence` says. */
+const reads = (confidence: () => number) => (input: Record<string, unknown>) => {
+	const prompt = (input.messages as { content: string }[])[0].content;
+	const m = prompt.match(/ to (.+?) using card ending (\d{4}) on /);
+	return { direction: 'debit', amount_choice: 0, counterparty: m?.[1] ?? null, account_last4: m?.[2] ?? null, occurred_at: null, confidence: confidence() };
+};
+
+async function world(answer?: (input: Record<string, unknown>) => unknown) {
 	const { directory, forUser } = await pgTestDb();
 	const person = async (n: number) => {
 		const { id } = (await directory
@@ -34,8 +41,14 @@ async function world() {
 		const DB = forUser(id);
 		await DB.prepare('SELECT seed_user()').run();
 		const asked: string[] = [];
-		// The model is never able to answer here, so anything it reads goes to "To check".
-		const AI = { run: async () => (asked.push('asked'), Promise.reject(new Error('no model in tests'))) };
+		// Unless a test gives it an answer, the model is never able to answer here, so anything it reads goes to "To check".
+		const AI = {
+			run: async (_model: string, input: Record<string, unknown>) => {
+				asked.push('asked');
+				if (!answer) throw new Error('no model in tests');
+				return answer(input);
+			}
+		};
 		const env = { DB, RAW: testKv(), AI };
 		return {
 			env,
@@ -164,6 +177,53 @@ describe('patterns learned from confirmed alerts', () => {
 		expect(ownerChecked(read, { ...same, amount_minor: 1320 })).toBe(true);
 		expect(ownerChecked(read, { ...same, counterparty: 'Kopi' })).toBe(true);
 		expect(ownerChecked(null, same)).toBe(false);
+	});
+
+	it('the model reading two people\'s alerts cleanly teaches the format, with no one confirming', async () => {
+		const { directory, a, b, c } = await world(reads(() => 0.9));
+
+		const one = await a.ingest('e1', '12.30', 'KOPI CORNER');
+		expect(one).toMatchObject({ parse_path: 'ai', needs_review: 0, counterparty: 'KOPI CORNER' });
+		// One person, however many alerts, is still one person: only the hash is kept.
+		expect((await a.ingest('e1b', '7.00', 'EXAMPLE CAFE')).parse_path).toBe('ai');
+		expect(await templatesFor(directory, SENDER)).toEqual([]);
+		expect((await directory.prepare('SELECT id FROM email_templates').all()).results).toEqual([]);
+		const waiting = (await directory.prepare('SELECT * FROM email_template_sightings').all<{ wording_sha256: string }>()).results;
+		expect(waiting).toHaveLength(1);
+		for (const value of ['paid', 'card', 'Alert', SENDER, 'KOPI', 'CAFE']) expect(JSON.stringify(waiting)).not.toContain(value);
+
+		expect((await b.ingest('e2', '4.50', 'EXAMPLE BAKERY')).parse_path).toBe('ai');
+		expect(await templatesFor(directory, SENDER)).toHaveLength(1);
+
+		// The next alert in that format, anyone's, is read with the model not asked.
+		const three = await c.ingest('e3', '88.00', 'EXAMPLE ELECTRONICS PTE. LTD.', '1111');
+		expect(three).toMatchObject({ parse_path: 'template', needs_review: 0, amount_minor: 8800, counterparty: 'EXAMPLE ELECTRONICS PTE. LTD.' });
+		expect(c.asked).toEqual([]);
+		const asked = b.asked.length;
+		expect((await b.ingest('e4', '3.20', 'EXAMPLE BAKERY')).parse_path).toBe('template');
+		expect(b.asked).toHaveLength(asked);
+
+		const stored = JSON.stringify(
+			(await directory.prepare('SELECT sender, subject, direction, payee_before, payee_after, last4_before FROM email_templates').all()).results
+		);
+		for (const value of ['KOPI', 'CAFE', 'BAKERY', '9876', '12.30', '4.50']) expect(stored).not.toContain(value);
+	});
+
+	it('a reading the model left in "To check", or of a likely duplicate, teaches nothing', async () => {
+		let confidence = 0.5;
+		const { directory, a, b } = await world(reads(() => confidence));
+		const sightings = async () => (await directory.prepare('SELECT wording_sha256 FROM email_template_sightings').all()).results.length;
+
+		// Unsure of itself: the row waits for the owner, and teaches only if they confirm it.
+		expect(await a.ingest('e1', '12.30', 'KOPI CORNER')).toMatchObject({ parse_path: 'ai', needs_review: 1 });
+		expect(await b.ingest('e2', '4.50', 'EXAMPLE BAKERY')).toMatchObject({ parse_path: 'ai', needs_review: 1 });
+		expect(await sightings()).toBe(0);
+
+		// Read cleanly, but the same alert as one already there.
+		confidence = 0.9;
+		expect(await a.ingest('e1-again', '12.30', 'KOPI CORNER')).toMatchObject({ parse_path: 'ai', needs_review: 1 });
+		expect(await sightings()).toBe(0);
+		expect(await templatesFor(directory, SENDER)).toEqual([]);
 	});
 
 	it('learns nothing once the email itself has been deleted', async () => {
