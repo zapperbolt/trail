@@ -34,15 +34,17 @@ export MIGRATE_URL='<owner connection string>'
 npm run db:migrate
 ```
 
-The Neon project's main branch already has `0001_baseline.sql` and `0002_main_catch_up.sql` applied
-(0002 on 2026-12-06, see the Rehearsal record), so there it must print exactly:
+The Neon project's main branch already has `0001_baseline.sql` to `0004_email_templates.sql`
+applied (0002 on 2026-12-06, see the Rehearsal record; 0004 as it was before the sightings table,
+which is why that table is in 0006), so there it must print exactly:
 
 ```
-applying 0003_sign_in_limits.sql
-applying 0004_email_templates.sql
 applying 0005_seed_twice.sql
+applying 0006_template_sightings.sql
 up to date
 ```
+
+If it also prints `applying 0003_sign_in_limits.sql` first, that is fine.
 
 (A database made from nothing prints `applying 0001_baseline.sql` and
 `applying 0002_main_catch_up.sql` first.) If it prints `applying 0002_main_catch_up.sql` on main,
@@ -60,7 +62,7 @@ WHERE table_name IN ('categories','accounts') AND column_name IN ('money_in','is
 
 Anything other than 2: stop. The app reads both columns on every page.
 
-And what 0003 and 0004 add is there:
+And what 0003, 0004 and 0006 add is there:
 
 ```sql
 SELECT to_regclass('auth_limits') IS NOT NULL AS limits,
@@ -135,9 +137,8 @@ Cutover is blocked until this is done and recorded at the bottom of this file.
    `npm run db:migrate` (expect only `up to date`), then the step 2 checks (columns: expect 2;
    0003 and 0004: expect `t | t | t | 1`) and `SELECT count(*) FROM users;` (expect 0).
 
-   A branch made before main had 0003, 0004 and 0005 (`rehearsal-2` is one) prints
-   `applying 0003_sign_in_limits.sql`, `applying 0004_email_templates.sql` and
-   `applying 0005_seed_twice.sql` here instead. That is
+   A branch made before main had 0003 to 0006 (`rehearsal-2` is one) prints an `applying` line
+   for each of those it lacks here instead. That is
    fine on a rehearsal branch and keeps the data already copied into it.
 3. Copy the real D1 data into the branch. This is the first run of the wrangler-based reader against
    remote D1, so the clean check table below is what proves it works.
