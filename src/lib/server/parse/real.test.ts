@@ -46,6 +46,34 @@ describe('real DBS alerts, read without AI', () => {
 			needs_review: false
 		});
 	});
+	it('PayNow to a phone number', async () => {
+		const { result } = await parseBankEmail(load('paynow-mobile'), noAi, RECEIVED);
+		expect(result).toEqual({
+			direction: 'debit',
+			amount_minor: 1500,
+			currency: 'SGD',
+			counterparty: 'TAN WEI MING',
+			account_last4: '1234',
+			occurred_at: '2026-03-09T06:40:00.000Z',
+			needs_review: false,
+			review_reasons: [],
+			parse_path: 'layout'
+		});
+	});
+	it('Trust Bank PayNow', async () => {
+		const { result } = await parseBankEmail(load('trust-paynow'), noAi, RECEIVED);
+		expect(result).toEqual({
+			direction: 'debit',
+			amount_minor: 2350,
+			currency: 'SGD',
+			counterparty: 'TAN WEI MING',
+			account_last4: '4321',
+			occurred_at: '2026-03-07T06:30:00.000Z',
+			needs_review: false,
+			review_reasons: [],
+			parse_path: 'layout'
+		});
+	});
 	it('finds no amount in alerts about settings', async () => {
 		for (const name of ['manage-alert', 'manage-card']) {
 			const { body } = await parseBankEmail(load(name), null, RECEIVED);
@@ -64,5 +92,10 @@ describe('real DBS alerts, read without AI', () => {
 		// Nothing after "To:" must not swallow the next line.
 		expect(read('From: DBS/POSB Account ending 1234\nTo:\nDate & Time: 09 Mar 12:15')).toBeNull();
 		expect(read('From: A\nFrom: DBS/POSB Account ending 1234\nTo: B')).toBeNull();
+		// A phone number with no name in front is not a payee.
+		expect(read('From: Expenses A/C ending 1234\nTo: (MOBILE ending 5678)')).toBeNull();
+		// The Trust Bank sentence must be whole: a second amount or a missing payee is left alone.
+		expect(read('Your PayNow transfer of SGD 5.00 from A/C ending 1234 to  on 07 Mar 2026 14:30 SGT is successful.')).toBeNull();
+		expect(read('Your PayNow transfer of SGD 5.00 from A/C ending 1234 is successful.')).toBeNull();
 	});
 });
