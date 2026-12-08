@@ -1,5 +1,8 @@
 # Moving Trail from D1 to Neon
 
+**Status: done.** Trail has run on Neon main since 2026-12-07; see the Cutover record at the end.
+The steps below are kept as the record of how it was done and for a rollback.
+
 Trail moves from one Cloudflare D1 database per person to one shared Neon Postgres database with
 row-level security. The D1 databases are the 9 Trail ones: `monion` (the host and the list of
 people) and `trail-u1` to `trail-u8`. Steps marked **(human)** create accounts, set secrets or
@@ -121,7 +124,7 @@ stop and fix before going on. The pooled connection string for this role is `DAT
 
 ## 4. Rehearsal on the `rehearsal` branch
 
-Cutover is blocked until this is done and recorded at the bottom of this file.
+Cutover was meant to wait for this. In the end the click-through was skipped (see the Cutover record).
 
 1. **(human)** Confirm the right Cloudflare account. `wrangler.jsonc` has no `account_id` on purpose.
    ```
@@ -272,7 +275,7 @@ After 30 days without a rollback, **(human)** delete the 9 Trail D1 databases: `
 
 ## Rehearsal record
 
-Partly rehearsed: the data copy passed. Cutover stays blocked until the click-through line is filled in.
+Partly rehearsed: the data copy passed. The click-through was never done; the owner chose to go ahead without it.
 
 - Date: 2026-12-06
 - Who: Claude, on the project owner's instruction
@@ -287,3 +290,29 @@ Partly rehearsed: the data copy passed. Cutover stays blocked until the click-th
 - Schema at the time: 0001 and 0002 only. 0003 and 0004 were written afterwards, so the copy was not rehearsed against them and the 0003/0004 check (`t | t | t | 1`) has not been run anywhere. Migrate the branch (step 4.2) before the click-through
 - Pages clicked through, delete-all then sign-in again, made-up alert through the local email handler appeared: not yet (needs `trail_app_login`'s password in `.dev.vars`)
 - Result: data copy rehearsed; click-through pending
+
+## Cutover record
+
+- Switched to Neon: 2026-12-07, by the project owner. The live Worker was deployed with
+  `DATABASE_URL` set three times that day, the last at 09:54 UTC, and has written to Neon main
+  since. That deploy was not written down here at the time; it was found on 2026-12-08 from
+  `wrangler deployments list` and the rows in main.
+- Click-through on a branch (step 4.5 to 4.6): skipped.
+- 2026-12-08, by the project owner with Claude:
+  - `npm run db:migrate` on main applied `0005_seed_twice.sql` and `0006_template_sightings.sql`
+    (0003 and 0004 were already applied). The first try stopped because 0004 had been edited
+    after main applied it; 0004 was put back byte for byte and the change moved to 0006.
+  - Step 2 checks on main: columns 2; `t | t | t | 1`; collation `C.UTF-8`.
+  - Step 3 role checks: `trail_app_login | f | f`, member of `trail_app` only.
+  - Copy re-run against main: 0 rows inserted, every table and ledger total matched D1. One
+    `warn`: user 1 `hidden_recurring` 0 in D1, 2 in Neon (hidden in the app after the switch).
+  - Main held 3 users and 7 transactions made by the app (ids from 100000000000), the newest
+    from that morning.
+  - Deployed today's code: version `aebc71b9-821d-40e0-bb31-2e5ebd81f03f`.
+  - Isolation check as `trail_app_login` (`SELECT count(*) FROM transactions`): 0.
+  - On trail.gripe: sign-in with an emailed code worked; sign-in with a passkey on a phone worked.
+- Rollback: the D1 build (`11c398e`) would lose everything written to Neon since 2026-12-07, so it
+  is no longer a quick undo. If a deploy breaks, redeploy the previous Neon version instead
+  (Cloudflare dashboard → trail → Deployments).
+- The 9 Trail D1 databases can be deleted (human) from 2027-01-06, 30 days after the switch.
+  Never `trail-u9`. After that, also delete the old `rehearsal` and `rehearsal-2` Neon branches.
