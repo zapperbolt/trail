@@ -1,9 +1,10 @@
 import { findAmountCandidates } from './candidates';
-import { extractWithAi, type AiRunner } from './extract';
+import { extractWithAi, type AiRunner, type Extraction } from './extract';
 import { applyGates, type GatedResult } from './gates';
 import { buildHints } from './hints';
 import { readLayout } from './layout';
 import { parseMime, type ParsedMime } from './mime';
+import { readTemplates, type Template } from './template';
 
 export interface ParsedEmail {
 	mime: ParsedMime;
@@ -13,14 +14,16 @@ export interface ParsedEmail {
 }
 
 /**
- * Full pipeline: MIME → sources → amount candidates → Workers AI
- * pick → deterministic gates. Never throws on content problems; anything
+ * Full pipeline: MIME → sources → amount candidates → known layout, learned
+ * pattern, or Workers AI pick → deterministic gates. Never throws on content problems; anything
  * uncertain comes back with needs_review = true.
  */
 export async function parseBankEmail(
 	raw: string | Uint8Array,
 	ai: AiRunner | null,
-	receivedAtIso: string
+	receivedAtIso: string,
+	/** Patterns learned from confirmed alerts, for this sender. */
+	templates?: (fromAddress: string) => Promise<Template[]>
 ): Promise<ParsedEmail> {
 	const mime = await parseMime(raw);
 	// Later sources are deeper (forwarded .eml attachments), so prefer the last
@@ -29,12 +32,19 @@ export async function parseBankEmail(
 	const body = withAmounts.at(-1) ?? mime.sources[0] ?? '';
 	const candidates = findAmountCandidates(body);
 	const hints = buildHints(mime.fromAddress, mime.subject, body);
-	// A layout the parser knows is read directly; the AI model is only asked about the rest.
-	const layout = readLayout(body, candidates);
-	const extraction =
-		layout ?? (ai && candidates.length > 0 ? await extractWithAi(ai, mime.subject, body, candidates, hints, mime.date) : null);
+	// A layout the parser knows is read directly, then one learned from confirmed
+	// alerts; the AI model is only asked about the rest.
+	let extraction: Extraction | null = readLayout(body, candidates);
+	let path: 'layout' | 'template' | null = extraction ? 'layout' : null;
+	if (!extraction && templates && candidates.length > 0) {
+		// Patterns that cannot be loaded just leave the email to the model.
+		const learned = await templates(mime.fromAddress).catch(() => []);
+		extraction = readTemplates(learned, mime.subject, body, candidates);
+		if (extraction) path = 'template';
+	}
+	if (!extraction && ai && candidates.length > 0) extraction = await extractWithAi(ai, mime.subject, body, candidates, hints, mime.date);
 	const result = applyGates(body, candidates, extraction, hints, mime.date, receivedAtIso);
-	if (layout) result.parse_path = 'layout';
+	if (path) result.parse_path = path;
 	return { mime, body, result };
 }
 

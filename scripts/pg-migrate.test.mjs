@@ -35,11 +35,12 @@ describe('pg-migrate', () => {
 		const pg = await db();
 		const a = logger();
 		await migrate(pg, REAL, a.log);
-		expect(a.lines).toEqual(['applying 0001_baseline.sql', 'applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'up to date']);
+		expect(a.lines).toEqual(['applying 0001_baseline.sql', 'applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'up to date']);
 		expect(await history(pg)).toEqual([
 			{ name: '0001_baseline.sql', sha256: sha256(readFileSync(`${REAL}/0001_baseline.sql`)) },
 			{ name: '0002_main_catch_up.sql', sha256: sha256(readFileSync(`${REAL}/0002_main_catch_up.sql`)) },
-			{ name: '0003_sign_in_limits.sql', sha256: sha256(readFileSync(`${REAL}/0003_sign_in_limits.sql`)) }
+			{ name: '0003_sign_in_limits.sql', sha256: sha256(readFileSync(`${REAL}/0003_sign_in_limits.sql`)) },
+			{ name: '0004_email_templates.sql', sha256: sha256(readFileSync(`${REAL}/0004_email_templates.sql`)) }
 		]);
 		const b = logger();
 		await migrate(pg, REAL, b.log);
@@ -53,7 +54,7 @@ describe('pg-migrate', () => {
 		await pg.query("INSERT INTO schema_migrations (name) VALUES ('0001_baseline.sql')");
 		const a = logger();
 		await migrate(pg, REAL, a.log);
-		expect(a.lines).toEqual(['applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'up to date']);
+		expect(a.lines).toEqual(['applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'up to date']);
 		expect((await history(pg)).every((r) => r.sha256)).toBe(true);
 	});
 

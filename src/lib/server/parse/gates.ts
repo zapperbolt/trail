@@ -13,7 +13,7 @@ export interface GatedResult {
 	occurred_at: string;
 	needs_review: boolean;
 	review_reasons: string[];
-	parse_path: 'ai' | 'fallback' | 'layout';
+	parse_path: 'ai' | 'fallback' | 'layout' | 'template';
 }
 
 const SGT_OFFSET_MIN = 8 * 60;

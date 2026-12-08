@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { readCorrection } from '$lib/server/forms';
 import { accountChoices, addRule, addSplit, paidBackFor, spendsBefore, deleteSplit, emailFor, getRow, listCategories, listSplits, saveCorrection } from '$lib/server/ledger';
 import { toMinor } from '$lib/server/parse/currency';
+import { learnFromRow, ownerChecked } from '$lib/server/templates';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, platform }) => {
@@ -28,7 +29,12 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const parsed = readCorrection(form);
 		if ('error' in parsed) return fail(400, { error: parsed.error });
+		const before = await getRow(db, Number(params.id));
 		await saveCorrection(db, Number(params.id), parsed.value);
+		// Teach the shared alert patterns, only from a save that checked the reading. Never in the way of saving.
+		if (ownerChecked(before, parsed.value)) {
+			await learnFromRow({ DB: db, RAW: platform!.env.RAW }, Number(params.id)).catch((e) => console.error('learning a pattern failed', e));
+		}
 		// Remember this name's category for future emails (a rule).
 		if (form.get('remember') === 'on' && parsed.value.counterparty && parsed.value.category_id) {
 			await addRule(db, parsed.value.counterparty, 'category', parsed.value.category_id);

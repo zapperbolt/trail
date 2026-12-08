@@ -5,6 +5,7 @@ import { sha256Hex } from './crypto';
 import { builtinCategory, builtinIncomeCategory, categoryFits, isAtmWithdrawal } from './merchants';
 import { findAmountCandidates, parseBankEmail } from './parse';
 import type { AiRunner } from './parse/extract';
+import { templatesFor } from './templates';
 
 export interface IngestEnv {
 	DB: D1Database;
@@ -82,7 +83,7 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	// 3. Parse. Nothing below may lose the email.
 	let parsed;
 	try {
-		parsed = await parseBankEmail(input.raw, env.AI, receivedAt);
+		parsed = await parseBankEmail(input.raw, env.AI, receivedAt, (from) => templatesFor(env.DB, from));
 	} catch (err) {
 		const id = await upsertTransaction(env.DB, rawEmailId, receivedAt, {
 			needs_review: 1,
