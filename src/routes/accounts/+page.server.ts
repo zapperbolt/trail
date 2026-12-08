@@ -110,7 +110,7 @@ export const actions: Actions = {
 	},
 	remove: async ({ request, platform }) => {
 		const id = idOf(await request.formData());
-		if (id === null || !(await deleteAccount(platform!.env.DB, id))) return fail(400, { error: 'It has transactions or a card, so it cannot be deleted. Merge it instead.', id });
+		if (id === null || !(await deleteAccount(platform!.env.DB, id))) return fail(400, { error: 'It has transactions or a card, so it cannot be deleted.', id });
 		return { ok: true };
 	},
 	save: async ({ request, platform }) => {

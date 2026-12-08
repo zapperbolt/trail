@@ -22,10 +22,12 @@ export interface InboundEnv {
 /** Gmail sends its "confirm forwarding" code from here. */
 const GMAIL_VERIFY = /^forwarding-noreply@google\.com$/i;
 
+/** The sender's address: the last <...> outside the quoted display name, which can say anything. */
 function addressOf(header: string | null): string {
 	if (!header) return '';
-	const angle = header.match(/<([^>]+)>/);
-	return (angle ? angle[1] : header).trim().toLowerCase();
+	const bare = header.replace(/"(?:[^"\\]|\\.)*"/g, '');
+	const angles = [...bare.matchAll(/<([^<>]*)>/g)];
+	return (angles.length ? angles[angles.length - 1][1] : bare).trim().toLowerCase();
 }
 
 export async function handleEmail(message: ForwardableEmailMessage, base: InboundEnv): Promise<void> {

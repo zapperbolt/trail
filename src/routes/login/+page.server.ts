@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { clearFailures, clearPasscodeTries, isLockedOut, passcodeMatches, passcodeTry, passcodeUsable, recordFailure, startSession } from '$lib/server/session';
+import { clearFailures, clearPasscodeTries, codeAskAllowed, isLockedOut, passcodeMatches, passcodeTry, passcodeUsable, recordFailure, startSession } from '$lib/server/session';
 import { checkCode, cleanEmail, ensureOwner, ensureSeeded, requestCode, userByEmail, validEmail } from '$lib/server/tenant';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -17,7 +17,8 @@ export const actions: Actions = {
 	code: async ({ request, platform, getClientAddress }) => {
 		const env = platform?.env;
 		if (!env?.SESSION_SECRET) return fail(503, { error: 'App is not configured yet.' });
-		if (await isLockedOut(env.DB, getClientAddress())) return fail(429, { error: 'Too many attempts. Try again in 15 minutes.' });
+		const ip = getClientAddress();
+		if ((await isLockedOut(env.DB, ip)) || !(await codeAskAllowed(env.DB, ip))) return fail(429, { error: 'Too many attempts. Try again in 15 minutes.' });
 		const email = cleanEmail(String((await request.formData()).get('email') ?? ''));
 		if (!validEmail(email)) return fail(400, { error: 'Enter your email address.' });
 		const out = await requestCode(env, env.SESSION_SECRET, email, env.SEND_MAIL);

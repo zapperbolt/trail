@@ -3,7 +3,7 @@
 // person keeps working and can only ever reach that person's data.
 // Relative imports only: worker/index.ts bundles this file.
 import { hmacHex, timingSafeEqual } from './crypto';
-import { clearLimit, hitLimit } from './limits';
+import { clearLimit, countLimit, hitLimit } from './limits';
 
 export interface User {
 	id: number;
@@ -201,7 +201,8 @@ async function redeem(env: BaseEnv, secret: string, email: string, purpose: stri
 	// Every try is counted before the code is looked at, so tries sent together cannot all get through.
 	const mine = await env.DB.prepare('UPDATE login_codes SET tries = tries + 1 WHERE email = ? AND tries < ? RETURNING code_hash').bind(email, MAX_TRIES).first<{ code_hash: string }>();
 	if (!mine) return false;
-	const triesKey = `code:${email}`;
+	// A keyed hash: the counters sit in a table with no row-level security, so no address is kept there.
+	const triesKey = `code:${await hmacHex(secret, `tries.${email}`)}`;
 	if ((await hitLimit(env.DB, triesKey, HOUR_S, now)) > TRIES_PER_HOUR) return false;
 	if (code.length !== 6 || !timingSafeEqual(mine.code_hash, await hmacHex(secret, `${purpose}.${email}.${code}`))) return false;
 	await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
@@ -210,9 +211,25 @@ async function redeem(env: BaseEnv, secret: string, email: string, purpose: stri
 }
 
 /**
+ * Answers an address with no account or invite as `issue` answers a member who asks as often:
+ * 'sent', then 'wait' after the same number of asks in the same time, with a second press
+ * moments later answered 'sent' too. Without this, 'wait' would tell a member from a stranger.
+ * Only a keyed hash of the address is kept, and it goes with the other counters.
+ */
+async function strangerAsked(env: BaseEnv, secret: string, email: string, now: Date): Promise<'sent' | 'wait'> {
+	const who = await hmacHex(secret, `ask.${email}`);
+	if ((await countLimit(env.DB, `askgap:${who}`, now)) > 0) return 'sent';
+	if ((await countLimit(env.DB, `ask:${who}`, now)) >= MAX_SENDS) return 'wait';
+	await hitLimit(env.DB, `askgap:${who}`, RESEND_GAP_MS / 1000, now);
+	await hitLimit(env.DB, `ask:${who}`, SEND_WINDOW_MS / 1000, now);
+	return 'sent';
+}
+
+/**
  * Emails a sign-in code to an address that has an account or an invite.
- * Anyone else gets the same answer and no email, so the form does not reveal
- * who is a member. Returns 'sent', 'wait' (too many requests) or 'failed'.
+ * Anyone else gets the same answers and no email, so the form does not reveal
+ * who is a member. Returns 'sent', 'wait' (too many requests) or 'failed'
+ * (the email could not be sent: only ever said of a member, so that they know to ask the host).
  */
 export async function requestCode(env: BaseEnv, secret: string, raw: string, send: SendMail | undefined, now = new Date()): Promise<'sent' | 'wait' | 'failed'> {
 	const email = cleanEmail(raw);
@@ -225,7 +242,7 @@ export async function requestCode(env: BaseEnv, secret: string, raw: string, sen
 		await ensureOwner(env);
 		known = await lookup();
 	}
-	if (!known) return 'sent';
+	if (!known) return strangerAsked(env, secret, email, now);
 	return issue(env, secret, email, 'code', send, now);
 }
 

@@ -57,6 +57,14 @@ export async function clearFailures(db: D1Database, ip: string): Promise<void> {
 	await clearLimit(db, `lock:${ip}`);
 }
 
+// Asking for a code costs an email and a row, so one place gets ten asks a quarter hour.
+const ASK_MAX = 10;
+
+/** Counts one request for a sign-in code from an address. False once there have been too many. `db` is the directory. */
+export async function codeAskAllowed(db: D1Database, ip: string, now = new Date()): Promise<boolean> {
+	return (await hitLimit(db, `asks:${ip}`, LOCK_WINDOW_S, now)) <= ASK_MAX;
+}
+
 // The passcode signs in as the host, so it also has a lock that does not care
 // where the tries come from: someone with many addresses gets five tries too.
 const PASSCODE_KEY = 'passcode';

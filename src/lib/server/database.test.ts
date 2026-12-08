@@ -36,6 +36,19 @@ describe('the database role', () => {
 		await expect(checkRole(pgliteExec(pg, 'plain_owner_member'))).rejects.toMatchObject({ name: 'UnsafeDatabaseRole' });
 	});
 
+	it('fails when the table it guards has row-level security switched off', async () => {
+		const pg = await migratedPglite();
+		await pg.exec('ALTER TABLE transactions DISABLE ROW LEVEL SECURITY');
+		await expect(checkRole(pgliteExec(pg, 'trail_app'))).rejects.toMatchObject({ name: 'UnsafeDatabaseRole' });
+	});
+
+	it('looks at the table the app reads, not one of the same name elsewhere', async () => {
+		const pg = await migratedPglite();
+		// Owned by a role trail_app belongs to: read by mistake, it would fail the check.
+		await pg.exec('CREATE ROLE elsewhere_owner; GRANT elsewhere_owner TO trail_app; CREATE SCHEMA elsewhere AUTHORIZATION elsewhere_owner; CREATE TABLE elsewhere.transactions (); ALTER TABLE elsewhere.transactions OWNER TO elsewhere_owner;');
+		await expect(checkRole(pgliteExec(pg, 'trail_app'))).resolves.toBeUndefined();
+	});
+
 	it('withDatabase checks once per isolate, before the first query', async () => {
 		const { exec, calls } = await counted('trail_app');
 		execs.set('postgres://safe', exec);

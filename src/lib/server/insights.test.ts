@@ -216,7 +216,6 @@ describe('csv', () => {
 });
 
 describe('today', () => {
-	const p = monthProgress('2026-11', NOW);
 	it('uses Singapore midnight as the start of the day', () => {
 		expect(todayRange(NOW)).toEqual({ start: '2026-11-11T16:00:00.000Z', end: '2026-11-12T16:00:00.000Z' });
 	});

@@ -70,7 +70,8 @@ async function writeBackup(env: MaintenanceEnv, now = new Date()): Promise<strin
 /**
  * Gives uncategorised spends from known shops their built-in category. Only
  * the parser-owned column is written, and only where neither a rule nor the
- * owner has set a category. Works through the table in steps, keeping
+ * owner has set a category. A row the owner has saved is left alone: no
+ * category there is their choice of "Uncategorised". Works through the table in steps, keeping
  * its place in settings, so it can be called until `done`.
  */
 export async function applyBuiltinCategories(db: D1Database, limit = 300): Promise<{ filled: number; done: boolean }> {
@@ -79,7 +80,7 @@ export async function applyBuiltinCategories(db: D1Database, limit = 300): Promi
 	const rows = await db
 		.prepare(
 			`SELECT id, COALESCE(user_counterparty, parsed_counterparty) AS name,
-			        (parsed_category_id IS NULL AND user_category_id IS NULL AND source = 'email'
+			        (parsed_category_id IS NULL AND user_category_id IS NULL AND confirmed_at IS NULL AND source = 'email'
 			         AND COALESCE(user_direction, parsed_direction) = 'debit') AS open
 			 FROM transactions WHERE id > ? ORDER BY id LIMIT ?`
 		)
@@ -106,7 +107,7 @@ export async function applyBuiltinCategories(db: D1Database, limit = 300): Promi
 				db
 					.prepare(
 						`UPDATE transactions SET parsed_category_id = ?, category_source = 'rule'
-						 WHERE parsed_category_id IS NULL AND user_category_id IS NULL AND id IN (${chunk.map(() => '?').join(',')})`
+						 WHERE parsed_category_id IS NULL AND user_category_id IS NULL AND confirmed_at IS NULL AND id IN (${chunk.map(() => '?').join(',')})`
 					)
 					.bind(cat, ...chunk)
 			);
@@ -167,8 +168,8 @@ export async function runScheduled(env: MaintenanceEnv, now = new Date()): Promi
 
 /**
  * One step of delete-all. Removes stored email bodies and backups from KV a
- * few at a time; once none are left, clears the database (categories go back
- * to the starting list, colours and appearance are kept). Call until `done`.
+ * few at a time; once none are left, clears the database (categories, colours
+ * and appearance are kept). Call until `done`.
  */
 export async function wipeStep(env: MaintenanceEnv): Promise<{ done: boolean }> {
 	for (const prefix of ['raw:', 'backup:', 'import:']) {

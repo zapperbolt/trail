@@ -71,9 +71,19 @@ export function bankOf(address: string, extra: Bank[]): string | null {
 	return null;
 }
 
+/** The bank whose address an email forwarded by hand quotes, as an account key, or null. */
+export function quotedBank(text: string, extra: Bank[]): string | null {
+	for (const m of text.toLowerCase().matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)) {
+		const key = bankOf(m[0], extra);
+		if (key) return key;
+	}
+	return null;
+}
+
 /** True when an email forwarded by hand quotes an address at one of the banks. */
 export function quotesBank(raw: string, extra: Bank[]): boolean {
 	const text = raw.toLowerCase();
 	const domains = [...BUILTIN_BANKS.flatMap((b) => b.domains), ...extra.map((b) => b.domain)];
-	return domains.some((d) => new RegExp(`@(?:[\\w-]+\\.)*${d.replace(/[.-]/g, '\\$&')}\\b`).test(text));
+	// The domain must end there: "dbs.com.elsewhere.example" is someone else's.
+	return domains.some((d) => new RegExp(`@(?:[\\w-]+\\.)*${d.replace(/[.-]/g, '\\$&')}(?![\\w-]|\\.[\\w-])`).test(text));
 }

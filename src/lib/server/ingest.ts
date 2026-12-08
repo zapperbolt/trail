@@ -1,9 +1,10 @@
-import { bankOf, parseBanks } from './banks';
+import { bankOf, parseBanks, quotedBank } from './banks';
 import { isCardPayment } from './cards';
 import { netPaidBack } from './ledger';
 import { sha256Hex } from './crypto';
 import { builtinCategory, builtinIncomeCategory, categoryFits, isAtmWithdrawal } from './merchants';
-import { findAmountCandidates, parseBankEmail } from './parse';
+import { findAmountCandidates, parseBankEmail, type ParsedEmail } from './parse';
+import { hasUnreadAmount } from './parse/candidates';
 import type { AiRunner } from './parse/extract';
 import { templatesFor } from './templates';
 
@@ -16,7 +17,6 @@ export interface IngestEnv {
 export interface IngestInput {
 	gmailId: string;
 	raw: string;
-	receivedAt?: string;
 	/**
 	 * Re-read an email that was already processed (after a parser fix). Only
 	 * parser-owned columns are rewritten; the owner's corrections are kept.
@@ -40,8 +40,8 @@ interface RuleRow {
 }
 
 /**
- * Store first, then parse. Throws ONLY when the email could
- * not be stored, so the Apps Script leaves it unlabelled and retries next run.
+ * Store first, then parse. Meant to throw only when the email could
+ * not be stored, so the email handler bounces it and the sender sees it failed.
  * Every parse problem becomes a review row instead of an error.
  */
 export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<IngestOutcome> {
@@ -67,7 +67,7 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 			.bind(input.gmailId)
 			.first<{ id: number; parse_status: string }>();
 		if (!existing) throw new IngestError(500, 'receipt row missing after conflict');
-		// Already handled: acknowledge so the script labels it done. Re-parse
+		// Already handled: say so. Re-parse
 		// only rows that never finished.
 		if (!input.reparse && existing.parse_status !== 'stored' && existing.parse_status !== 'failed') {
 			return { status: 'duplicate', rawEmailId: existing.id };
@@ -75,7 +75,7 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 		rawEmailId = existing.id;
 	}
 
-	// 2. Raw body in KV. A failure here must surface so the script retries.
+	// 2. Raw body in KV. A failure here must surface, so the email bounces.
 	const rawRef = `raw:${rawEmailId}`;
 	await env.RAW.put(rawRef, input.raw);
 	await env.DB.prepare('UPDATE raw_emails SET raw_ref = ? WHERE id = ?').bind(rawRef, rawEmailId).run();
@@ -85,29 +85,51 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	try {
 		parsed = await parseBankEmail(input.raw, env.AI, receivedAt, (from) => templatesFor(env.DB, from));
 	} catch (err) {
-		const id = await upsertTransaction(env.DB, rawEmailId, receivedAt, {
-			needs_review: 1,
-			review_reasons: JSON.stringify(['could not read this email']),
-			parse_path: 'fallback'
-		});
-		await setStatus(env.DB, rawEmailId, 'failed');
-		return { status: 'failed', rawEmailId, transactionId: id };
+		return unread(env.DB, rawEmailId, receivedAt);
 	}
+	// 4. Book it. The email is stored by now, so a failure here must not bounce it: bounced,
+	//    it would sit unread for good. It becomes a row to check instead. (If even that
+	//    cannot be written the database is down, and the bounce is the right answer.)
+	try {
+		return await book(env, rawEmailId, receivedAt, parsed);
+	} catch (err) {
+		console.error('[ingest] booking failed', { kind: err instanceof Error ? err.name : typeof err });
+		return unread(env.DB, rawEmailId, receivedAt);
+	}
+}
 
+/** The row for an email that is stored but could not be read or booked: the owner checks it by hand. */
+async function unread(db: D1Database, rawEmailId: number, receivedAt: string): Promise<IngestOutcome> {
+	const id = await upsertTransaction(db, rawEmailId, receivedAt, {
+		needs_review: 1,
+		review_reasons: JSON.stringify(['could not read this email']),
+		parse_path: 'fallback'
+	});
+	await setStatus(db, rawEmailId, 'failed');
+	return { status: 'failed', rawEmailId, transactionId: id };
+}
+
+async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, parsed: ParsedEmail): Promise<IngestOutcome> {
 	const { mime, body, result } = parsed;
+	// The hash is of the alert's own text, not the whole email: the same alert sent twice
+	// has different headers each time.
+	const bodySha = await sha256Hex(body);
 	await env.DB.prepare(
-		'UPDATE raw_emails SET message_id = ?, subject = ?, from_address = ?, email_date = ? WHERE id = ?'
+		'UPDATE raw_emails SET message_id = ?, subject = ?, from_address = ?, email_date = ?, body_sha256 = ? WHERE id = ?'
 	)
-		.bind(mime.messageId, mime.subject, mime.fromAddress, mime.date, rawEmailId)
+		.bind(mime.messageId, mime.subject, mime.fromAddress, mime.date, bodySha, rawEmailId)
 		.run();
 
-	// Alerts with no amount at all (login/OTP/marketing) are kept but not booked.
-	if (findAmountCandidates(body).length === 0) {
+	// Alerts with no amount at all (login/OTP/marketing) are kept but not booked. One whose
+	// amount is there but cannot be read ("SGD 9.999") is shown, for the owner to fill in.
+	const noAmount = findAmountCandidates(body).length === 0;
+	if (noAmount && !hasUnreadAmount(body)) {
 		await setStatus(env.DB, rawEmailId, 'no_amount');
 		return { status: 'no_amount', rawEmailId };
 	}
 
 	const reasons = [...result.review_reasons];
+	if (noAmount) reasons.push('the amount could not be read');
 	// An ATM alert names no shop. Give it one, so it is filed as cash and shows a name in lists.
 	if (!result.counterparty && result.direction !== 'credit' && isAtmWithdrawal(`${mime.subject}\n${body}`)) result.counterparty = 'ATM withdrawal';
 
@@ -116,7 +138,9 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	let accountKind: string | null = null;
 	if (result.account_last4) {
 		const stored = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'banks'`).first<{ value: string }>();
-		const bank = bankOf(mime.fromAddress, parseBanks(stored?.value ?? null)) ?? 'other';
+		const banks = parseBanks(stored?.value ?? null);
+		// An alert forwarded by hand comes from the owner's address: the bank is the one it quotes.
+		const bank = bankOf(mime.fromAddress, banks) ?? quotedBank(mime.sources.join('\n'), banks) ?? 'other';
 		// The subquery in RETURNING reads the table as it was before this INSERT, so on a new
 		// account's first alert kind is NULL. Fine: only 'credit' is tested for below.
 		const acc = await env.DB.prepare(
@@ -130,7 +154,7 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 		accountKind = acc?.kind ?? null;
 	}
 
-	// Possible duplicate: same body under a different Gmail id (e.g. re-forwarded).
+	// Possible duplicate: the same alert text under a different message id (sent twice, or re-forwarded).
 	// Flag for review, never drop.
 	const dup = await env.DB.prepare(
 		`SELECT t.id FROM raw_emails r JOIN transactions t ON t.raw_email_id = r.id
@@ -227,10 +251,16 @@ type TxFields = Partial<Record<string, string | number | null>>;
 async function upsertTransaction(db: D1Database, rawEmailId: number, receivedAt: string, f: TxFields): Promise<number> {
 	const cols = Object.keys(f);
 	const placeholders = cols.map(() => '?').join(', ');
-	// Reading an email again never un-hides a row or moves it off the account it is on.
+	// Reading an email again never un-hides a row or moves it off the account it is on,
+	// and never sends a row the owner has saved back to "To check" or undoes their "Uncategorised".
+	const saved = (c: string) => `CASE WHEN transactions.confirmed_at IS NOT NULL THEN transactions.${c} ELSE excluded.${c} END`;
 	const keep: Record<string, string> = {
 		ignored: 'GREATEST(transactions.ignored, excluded.ignored)',
-		account_id: 'COALESCE(transactions.account_id, excluded.account_id)'
+		account_id: 'COALESCE(transactions.account_id, excluded.account_id)',
+		needs_review: saved('needs_review'),
+		review_reasons: saved('review_reasons'),
+		parsed_category_id: saved('parsed_category_id'),
+		category_source: saved('category_source')
 	};
 	const updates = cols.map((c) => `${c} = ${keep[c] ?? `excluded.${c}`}`).join(', ');
 	const row = await db

@@ -113,7 +113,7 @@ export async function importRows(db: D1Database, statement: ParsedStatement, row
 			    parsed_counterparty, parsed_occurred_at, parsed_category_id, category_source, rule_id, ignored, excerpt)
 			 SELECT 'manual', 'statement', ?1::text,
 			        (value->>'account_id')::bigint, value->>'bank_ref', value->>'direction', value->>'flow',
-			        (value->>'amount')::int, 'SGD', value->>'counterparty', value->>'occurred_at',
+			        (value->>'amount')::bigint, 'SGD', value->>'counterparty', value->>'occurred_at',
 			        (value->>'category')::bigint, value->>'category_source', (value->>'rule_id')::bigint,
 			        (value->>'ignored')::int, value->>'excerpt'
 			 FROM jsonb_array_elements(?2::jsonb) AS j(value)

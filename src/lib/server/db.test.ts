@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ingestEmail } from './ingest';
 import {
 	accountActivity,
@@ -374,6 +374,13 @@ describe('upkeep', () => {
 		expect(await applyBuiltinCategories(t.DB)).toMatchObject({ filled: 1 });
 		expect((await getRow(t.DB, row.id))!.category_name).toBe('Groceries');
 	});
+	it('leaves a spend the owner saved as Uncategorised alone', async () => {
+		const t = await setup();
+		const row = await t.ingest({ id: 'u4', amount: '4.00', to: 'NTUC FAIRPRICE' });
+		await t.DB.prepare(`UPDATE transactions SET parsed_category_id = NULL, category_source = NULL, confirmed_at = 'x' WHERE id = ?`).bind(row.id).run();
+		expect(await applyBuiltinCategories(t.DB)).toMatchObject({ filled: 0 });
+		expect((await getRow(t.DB, row.id))!.category_name).toBeNull();
+	});
 	it('pairs a confirmed transfer out of the totals', async () => {
 		const t = await setup();
 		const a = await createManual(t.DB, { direction: 'debit', amount_minor: 5000, currency: 'SGD', counterparty: 'me', occurred_at: '2026-11-05T04:00:00.000Z', category_id: null, note: null, ignored: false });
@@ -559,5 +566,157 @@ describe('same answers on Postgres', () => {
 		expect(held).toEqual({ total: 62_500, savings: 52_500, counted: 2 });
 		await setAccountKind(t.DB, rainy.id, 'bank');
 		expect((await listAllAccounts(t.DB))[1].is_savings).toBe(0);
+	});
+});
+
+describe('putting things right afterwards', () => {
+	const flowOf = async (t: Awaited<ReturnType<typeof setup>>, id: number) =>
+		(await t.DB.prepare('SELECT flow FROM transactions WHERE id = ?').bind(id).first<{ flow: string | null }>())!.flow;
+	const ids = async (t: Awaited<ReturnType<typeof setup>>) =>
+		(await t.DB.prepare('SELECT id FROM transactions ORDER BY id').all<{ id: number }>()).results.map((r) => r.id);
+
+	it('files a confirmed refund under what the spend was for', async () => {
+		const t = await setup();
+		const { confirmRefund } = await import('./ledger');
+		const cats = await listCategories(t.DB);
+		const food = cats.find((c) => c.name === 'Food & drink')!.id;
+		const salary = cats.find((c) => c.name === 'Salary')!.id;
+		await t.tx(null as never, 'debit', 'out', 5000, 'SHOP', '2026-11-05T04:00:00.000Z');
+		await t.tx(null as never, 'credit', 'in', 5000, 'SHOP', '2026-11-07T04:00:00.000Z');
+		const [spend, back] = await ids(t);
+		await t.DB.prepare('UPDATE transactions SET parsed_category_id = ? WHERE id = ?').bind(food, spend).run();
+		await t.DB.prepare('UPDATE transactions SET parsed_category_id = ? WHERE id = ?').bind(salary, back).run();
+		await confirmRefund(t.DB, spend, back);
+		expect(await getRow(t.DB, back)).toMatchObject({ direction: 'refund', refund_of_id: spend, category_name: 'Food & drink' });
+		// A row cannot refund itself, and only a spend can be refunded.
+		await confirmRefund(t.DB, spend, spend);
+		expect((await getRow(t.DB, spend))!.direction).toBe('debit');
+	});
+
+	it('turns money in back into money in when its spending-lowering category is removed', async () => {
+		const t = await setup();
+		const { deleteCategory } = await import('./ledger');
+		await addCategory(t.DB, 'Shared bills', 'offset');
+		const cat = (await listCategories(t.DB)).find((c) => c.name === 'Shared bills')!.id;
+		await t.tx(null as never, 'credit', 'in', 2000, 'FRIEND', '2026-11-07T04:00:00.000Z');
+		const [id] = await ids(t);
+		await saveCorrection(t.DB, id, { direction: 'credit', amount_minor: 2000, currency: 'SGD', counterparty: 'FRIEND', occurred_at: '2026-11-07T04:00:00.000Z', category_id: cat, note: null, ignored: false });
+		expect((await getRow(t.DB, id))!.direction).toBe('refund');
+		await deleteCategory(t.DB, cat);
+		expect(await getRow(t.DB, id)).toMatchObject({ direction: 'credit', category_id: null });
+	});
+
+	it('moves the balance the right way after the direction is corrected', async () => {
+		const t = await setup();
+		await t.tx(null as never, 'debit', 'out', 2000, 'FRIEND', '2026-11-07T04:00:00.000Z');
+		const [id] = await ids(t);
+		const c = { amount_minor: 2000, currency: 'SGD', counterparty: 'FRIEND', occurred_at: '2026-11-07T04:00:00.000Z', category_id: null, note: null, ignored: false };
+		await saveCorrection(t.DB, id, { ...c, direction: 'credit' });
+		expect(await flowOf(t, id)).toBe('in');
+		// A transfer does not say which way, so what is known is kept.
+		await saveCorrection(t.DB, id, { ...c, direction: 'transfer' });
+		expect(await flowOf(t, id)).toBe('in');
+		await saveCorrection(t.DB, id, { ...c, direction: 'debit' });
+		expect(await flowOf(t, id)).toBe('out');
+	});
+
+	it('undoes what a rule did to unsaved rows when the rule is deleted', async () => {
+		const t = await setup();
+		const { deleteRule, listRules } = await import('./ledger');
+		const other = (await listCategories(t.DB)).find((c) => c.name === 'Other')!.id;
+		const state = async (id: number) => {
+			const r = (await getRow(t.DB, id))!;
+			return { direction: r.direction, ignored: r.ignored, category_name: r.category_name };
+		};
+		const remove = async () => deleteRule(t.DB, (await listRules(t.DB))[0].id);
+
+		await addRule(t.DB, 'zzshop', 'category', other);
+		const a = await t.ingest({ id: 'r1', amount: '5.00', to: 'ZZSHOP ONE' });
+		const kept = await t.ingest({ id: 'r2', amount: '6.00', to: 'ZZSHOP TWO' });
+		expect(await state(a.id)).toMatchObject({ category_name: 'Other' });
+		// A row the owner has saved keeps what it has.
+		await saveCorrection(t.DB, kept.id, { direction: 'debit', amount_minor: 600, currency: 'SGD', counterparty: 'ZZSHOP TWO', occurred_at: kept.occurred_at, category_id: other, note: null, ignored: false });
+		await remove();
+		expect(await state(a.id)).toMatchObject({ category_name: null });
+		expect(await state(kept.id)).toMatchObject({ category_name: 'Other' });
+
+		await addRule(t.DB, 'zzshop one', 'ignore', null);
+		expect(await state(a.id)).toMatchObject({ ignored: 1 });
+		await remove();
+		expect(await state(a.id)).toMatchObject({ ignored: 0 });
+
+		await addRule(t.DB, 'zzshop one', 'mark_transfer', null);
+		expect(await state(a.id)).toMatchObject({ direction: 'transfer' });
+		await remove();
+		expect(await state(a.id)).toMatchObject({ direction: 'debit' });
+	});
+});
+
+describe('emails that go wrong after they are stored', () => {
+	it('keeps an alert as a row to check when booking it fails', async () => {
+		const t = await setup();
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const DB = new Proxy(t.DB, {
+			get: (o, k) =>
+				k === 'prepare'
+					? (sql: string) => {
+							if (sql.includes('INSERT INTO accounts')) throw new Error('boom');
+							return o.prepare(sql);
+						}
+					: Reflect.get(o, k)
+		});
+		const out = await ingestEmail({ ...t, DB }, { gmailId: 'f1', raw: email({ id: 'f1', amount: '12.50', to: 'KOPITIAM BEDOK' }) });
+		errors.mockRestore();
+		expect(out).toMatchObject({ status: 'failed' });
+		if (!('transactionId' in out)) throw new Error('no row');
+		expect(await getRow(t.DB, out.transactionId)).toMatchObject({ needs_review: 1 });
+		expect((await t.DB.prepare('SELECT parse_status FROM raw_emails').first<{ parse_status: string }>())!.parse_status).toBe('failed');
+	});
+
+	it('flags the same alert arriving again under another message id', async () => {
+		const t = await setup();
+		const first = await t.ingest({ id: 'd1', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		const again = await t.ingest({ id: 'd2', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		expect(first.needs_review).toBe(0);
+		expect(again).toMatchObject({ needs_review: 1, possible_dup_of: first.id });
+		expect(again.review_reasons).toContain('duplicate');
+		// A different alert is not one.
+		expect((await t.ingest({ id: 'd3', amount: '12.60', to: 'KOPITIAM BEDOK' })).needs_review).toBe(0);
+	});
+
+	it('shows an alert whose only amount cannot be read, instead of dropping it', async () => {
+		const t = await setup();
+		const out = await ingestEmail(t, { gmailId: 'u9', raw: email({ id: 'u9', amount: '9.999', to: 'KOPITIAM BEDOK' }) });
+		expect(out).toMatchObject({ status: 'review' });
+		if (!('transactionId' in out)) throw new Error('no row');
+		const row = (await getRow(t.DB, out.transactionId))!;
+		expect(row).toMatchObject({ needs_review: 1, amount_minor: null });
+		expect(row.review_reasons).toContain('could not be read');
+		// An email with no amount at all is still only kept.
+		const none = email({ id: 'u10', amount: '1.00', to: 'X' }).replace('Amount: SGD1.00', 'Your password was changed.');
+		expect(await ingestEmail(t, { gmailId: 'u10', raw: none })).toMatchObject({ status: 'no_amount' });
+	});
+
+	it('files an alert forwarded by hand under the bank it quotes', async () => {
+		const t = await setup();
+		const raw = [
+			'From: Owner <owner@example.com>',
+			'To: alerts@example.test',
+			'Subject: Fwd: PayNow transfer',
+			'Date: Wed, 18 Nov 2026 13:31:00 +0800',
+			'Message-ID: <h1@owner>',
+			'Content-Type: text/plain; charset=utf-8',
+			'',
+			'---------- Forwarded message ---------',
+			'From: Trust Bank <alerts@trustbank.sg>',
+			'Date: Wed, 18 Nov 2026 at 12:31',
+			'Subject: PayNow transfer',
+			'',
+			'Your PayNow transfer of SGD 23.50 from A/C ending 4321 to TAN WEI MING on 18 Nov 2026 12:30 SGT is successful.',
+			''
+		].join('\r\n');
+		const out = await ingestEmail(t, { gmailId: 'h1', raw });
+		if (!('transactionId' in out)) throw new Error('no row');
+		expect((await getRow(t.DB, out.transactionId))!.account_label).toBe('TRUST •4321');
 	});
 });

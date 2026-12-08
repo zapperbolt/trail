@@ -52,7 +52,7 @@ export function nearAnchor(value: string, anchorIso: string): string | null {
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const WRITTEN_TIME = /\b(\d{1,2})[ -](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?(?:[ -](\d{4}))?,?\s+(?:at\s+)?(\d{1,2})[:.](\d{2})(?::\d{2})?\s*(am|pm)?/gi;
+const WRITTEN_TIME = /\b(\d{1,2})[ -](jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?(?:[ -](\d{4}))?,?\s+(?:at\s+)?(\d{1,2})[:.](\d{2})(?::\d{2})?\s*((?:a\.?m|p\.?m)(?![a-z]))?/gi;
 
 /**
  * The transaction's date and time exactly as the bank wrote it, for example
@@ -72,11 +72,12 @@ export function writtenTime(body: string, anchorIso: string): string | null {
 			const month = MONTHS.indexOf(m[2].toLowerCase());
 			let hour = Number(m[4]);
 			const minute = Number(m[5]);
-			const half = m[6]?.toLowerCase();
+			const half = m[6]?.toLowerCase().replace('.', '');
 			if (half === 'pm' && hour < 12) hour += 12;
 			if (half === 'am' && hour === 12) hour = 0;
 			if (day < 1 || day > 31 || hour > 23 || minute > 59) continue;
-			for (const year of m[3] ? [Number(m[3])] : [anchorYear, anchorYear - 1]) {
+			// The year after first: an alert sent seconds before midnight on New Year's Eve can carry a time just after it.
+			for (const year of m[3] ? [Number(m[3])] : [anchorYear + 1, anchorYear, anchorYear - 1]) {
 				const at = Date.UTC(year, month, day, hour, minute) - SGT_OFFSET_MIN * 60_000;
 				// A day's grace for clocks; nothing older than about a year.
 				if (at <= anchor + 86_400_000 && at >= anchor - 400 * 86_400_000) return new Date(at).toISOString();
@@ -151,9 +152,9 @@ export function applyGates(
 		counterparty = null;
 	}
 
-	// Last 4: digits only, must appear in the body.
+	// Last 4: digits only, must appear in the body as four digits of their own, not inside a longer number.
 	let last4 = extraction.account_last4;
-	if (last4 && (!/^\d{4}$/.test(last4) || !body.includes(last4))) {
+	if (last4 && (!/^\d{4}$/.test(last4) || !new RegExp(`(?<!\\d)${last4}(?!\\d)`).test(body))) {
 		reasons.push('account digits not found in email');
 		last4 = null;
 	}

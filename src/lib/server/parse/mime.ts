@@ -4,7 +4,6 @@ import { convert } from 'html-to-text';
 export interface ParsedMime {
 	subject: string;
 	fromAddress: string;
-	fromName: string;
 	/** ISO string from the Date header, or null. */
 	date: string | null;
 	messageId: string | null;
@@ -92,7 +91,6 @@ export async function parseMime(raw: string | Uint8Array): Promise<ParsedMime> {
 	return {
 		subject: decodeRfc2047(email.subject ?? '').slice(0, 300),
 		fromAddress: (email.from?.address ?? '').toLowerCase(),
-		fromName: email.from?.name ?? '',
 		date,
 		messageId: email.messageId ?? null,
 		sources

@@ -30,17 +30,20 @@ const logger = () => {
 };
 const history = async (pg) => (await pg.query('SELECT name, sha256 FROM schema_migrations ORDER BY name')).rows;
 
-describe('pg-migrate', () => {
+// Each test starts an in-memory Postgres and applies every migration, which under a full
+// run can take longer than the default 5 seconds.
+describe('pg-migrate', { timeout: 30_000 }, () => {
 	it('applies every file once and records its hash', async () => {
 		const pg = await db();
 		const a = logger();
 		await migrate(pg, REAL, a.log);
-		expect(a.lines).toEqual(['applying 0001_baseline.sql', 'applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'up to date']);
+		expect(a.lines).toEqual(['applying 0001_baseline.sql', 'applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'applying 0005_seed_twice.sql', 'up to date']);
 		expect(await history(pg)).toEqual([
 			{ name: '0001_baseline.sql', sha256: sha256(readFileSync(`${REAL}/0001_baseline.sql`)) },
 			{ name: '0002_main_catch_up.sql', sha256: sha256(readFileSync(`${REAL}/0002_main_catch_up.sql`)) },
 			{ name: '0003_sign_in_limits.sql', sha256: sha256(readFileSync(`${REAL}/0003_sign_in_limits.sql`)) },
-			{ name: '0004_email_templates.sql', sha256: sha256(readFileSync(`${REAL}/0004_email_templates.sql`)) }
+			{ name: '0004_email_templates.sql', sha256: sha256(readFileSync(`${REAL}/0004_email_templates.sql`)) },
+			{ name: '0005_seed_twice.sql', sha256: sha256(readFileSync(`${REAL}/0005_seed_twice.sql`)) }
 		]);
 		const b = logger();
 		await migrate(pg, REAL, b.log);
@@ -54,7 +57,7 @@ describe('pg-migrate', () => {
 		await pg.query("INSERT INTO schema_migrations (name) VALUES ('0001_baseline.sql')");
 		const a = logger();
 		await migrate(pg, REAL, a.log);
-		expect(a.lines).toEqual(['applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'up to date']);
+		expect(a.lines).toEqual(['applying 0002_main_catch_up.sql', 'applying 0003_sign_in_limits.sql', 'applying 0004_email_templates.sql', 'applying 0005_seed_twice.sql', 'up to date']);
 		expect((await history(pg)).every((r) => r.sha256)).toBe(true);
 	});
 

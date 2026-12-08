@@ -47,5 +47,8 @@ describe('banks', () => {
 		expect(quotesBank('From: Kopi <alerts@kopibank.sg>', [])).toBe(false);
 		expect(quotesBank('From: Kopi <alerts@kopibank.sg>', extra)).toBe(true);
 		expect(quotesBank('hello@notdbs.com', [])).toBe(false);
+		// A bank's name at the front of someone else's domain is not the bank.
+		expect(quotesBank('From: x@dbs.com.elsewhere.example', [])).toBe(false);
+		expect(quotesBank('It came from ibanking.alert@dbs.com.', [])).toBe(true);
 	});
 });

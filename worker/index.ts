@@ -54,14 +54,16 @@ function mailer(env: MailEnv): ((mail: Mail) => Promise<void>) | undefined {
  */
 async function nightly(env: MailEnv, now = new Date()): Promise<void> {
 	const base = env as unknown as BaseEnv;
-	await ensureOwner(base);
+	// Nothing below depends on it: the owner exists after the first sign-in or email.
+	await ensureOwner(base).catch((err) => console.error('[cron] owner check failed', { kind: err instanceof Error ? err.name : typeof err }));
 	await purgeLimits(env.DB, now).catch((err) => console.error('[limits] purge failed', { kind: err instanceof Error ? err.name : typeof err }));
 	const users = await listUsers(env.DB);
 	const send = mailer(env);
 	const domain = (env.INBOX_ADDRESS ?? '').split('@')[1];
 	await runForEach(dueThisHour(users, now), async (user) => {
 		const mine = tenantEnv(base, user) as unknown as MailEnv;
-		await runScheduled(mine, now);
+		// Upkeep that fails must not cost this person their emails for the day.
+		await runScheduled(mine, now).catch((err) => console.error('[cron] upkeep failed', { kind: err instanceof Error ? err.name : typeof err }));
 		if (!send || !domain) return;
 		const sent = await runDigest(mine.DB, `https://${domain}`, (m) => send({ ...m, to: user.email }), now);
 		console.log('[cron] emails', { sent: sent.length });

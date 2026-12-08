@@ -23,20 +23,28 @@ export const load: PageServerLoad = async ({ params, platform }) => {
 	return { row, categories, accounts, spends, splits, refundOf, email: email ? { kept: !!email.raw_ref, purgeAfter: email.purge_after } : null };
 };
 
+/** The transaction a form was posted for; anything that is not a row number is not found. */
+function idOf(params: { id: string }): number {
+	const id = Number(params.id);
+	if (!Number.isInteger(id) || id <= 0) throw error(404, 'Not found');
+	return id;
+}
+
 export const actions: Actions = {
 	save: async ({ params, request, platform }) => {
+		const id = idOf(params);
 		const db = platform!.env.DB;
 		const form = await request.formData();
 		const parsed = readCorrection(form);
 		if ('error' in parsed) return fail(400, { error: parsed.error });
-		const before = await getRow(db, Number(params.id));
-		await saveCorrection(db, Number(params.id), parsed.value);
+		const before = await getRow(db, id);
+		await saveCorrection(db, id, parsed.value);
 		// Teach the shared alert patterns, only from a save that checked the reading. Never in the way of saving.
 		if (ownerChecked(before, parsed.value)) {
-			await learnFromRow({ DB: db, RAW: platform!.env.RAW }, Number(params.id)).catch((e) => console.error('learning a pattern failed', e));
+			await learnFromRow({ DB: db, RAW: platform!.env.RAW }, id).catch((e) => console.error('learning a pattern failed', e));
 		}
-		// Remember this name's category for future emails (a rule).
-		if (form.get('remember') === 'on' && parsed.value.counterparty && parsed.value.category_id) {
+		// Remember this name's category for future emails (a rule). A two-letter name would match half the ledger.
+		if (form.get('remember') === 'on' && parsed.value.counterparty && parsed.value.counterparty.trim().length >= 3 && parsed.value.category_id) {
 			await addRule(db, parsed.value.counterparty, 'category', parsed.value.category_id);
 		}
 		// Back to where the owner came from; only ever a path inside the app.
@@ -44,14 +52,15 @@ export const actions: Actions = {
 		throw redirect(303, /^\/(?![\/\\])/.test(back) ? back : '/transactions');
 	},
 	paidBack: async ({ params, request, platform }) => {
+		const id = idOf(params);
 		const spend = Number((await request.formData()).get('spend'));
 		if (!Number.isInteger(spend) || spend <= 0) return fail(400, { paidError: 'Choose what it was for.' });
-		await paidBackFor(platform!.env.DB, spend, Number(params.id));
+		await paidBackFor(platform!.env.DB, spend, id);
 		return { paidOk: true };
 	},
 	addSplit: async ({ params, request, platform }) => {
 		const db = platform!.env.DB;
-		const id = Number(params.id);
+		const id = idOf(params);
 		const row = await getRow(db, id);
 		if (!row || row.amount_minor === null) return fail(404, { splitError: 'Confirm the amount first.' });
 		const f = await request.formData();
@@ -64,8 +73,9 @@ export const actions: Actions = {
 		return { splitOk: true };
 	},
 	deleteSplit: async ({ params, request, platform }) => {
+		const id = idOf(params);
 		const splitId = Number((await request.formData()).get('id'));
-		if (Number.isInteger(splitId)) await deleteSplit(platform!.env.DB, Number(params.id), splitId);
+		if (Number.isInteger(splitId)) await deleteSplit(platform!.env.DB, id, splitId);
 		return { splitOk: true };
 	}
 };

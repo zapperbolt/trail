@@ -30,8 +30,10 @@ export function readSearch(url: URL): SearchParams {
 	const f = p.get('f');
 	const flow: Flow = f === 'in' || f === 'out' ? f : 'all';
 	const q = (p.get('q') ?? '').trim().slice(0, 80);
-	const from = DAY_RE.test(p.get('from') ?? '') ? p.get('from')! : '';
-	const to = DAY_RE.test(p.get('to') ?? '') ? p.get('to')! : '';
+	// A day that is not on the calendar (2026-13-01) is dropped, like one in the wrong shape.
+	const day = (v: string | null) => (v && DAY_RE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? v : '');
+	const from = day(p.get('from'));
+	const to = day(p.get('to'));
 	const cat = p.get('cat') ?? '';
 	const acc = p.get('acc') ?? '';
 	const min = (p.get('min') ?? '').trim();

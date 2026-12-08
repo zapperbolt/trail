@@ -28,12 +28,11 @@
 		passkeyError = '';
 		busy = true;
 		try {
-			const o = (await (await fetch('/login/passkey')).json()) as { challenge: string; rpId: string; ids: string[] };
+			const o = (await (await fetch('/login/passkey')).json()) as { challenge: string; rpId: string };
 			const cred = (await navigator.credentials.get({
 				publicKey: {
 					challenge: b64url.decode(o.challenge),
 					rpId: o.rpId,
-					allowCredentials: o.ids.map((id) => ({ type: 'public-key' as const, id: b64url.decode(id) })),
 					userVerification: 'required',
 					timeout: 60_000
 				}

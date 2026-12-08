@@ -35,6 +35,17 @@ describe('seed_user', () => {
 		expect(got).toEqual(want);
 	});
 
+	it('can run twice for one person, as two first sign-ins at once would', async () => {
+		const t = await pgTestDb();
+		await t.directory.prepare("INSERT INTO users (email, inbox) VALUES ('a@example.test', 'in-a@example.test')").run();
+		const me = t.forUser(1);
+		await me.prepare('SELECT seed_user()').run();
+		const before = (await me.prepare('SELECT id, name FROM categories ORDER BY id').all()).results;
+		await me.prepare('SELECT seed_user()').run();
+		expect((await me.prepare('SELECT id, name FROM categories ORDER BY id').all()).results).toEqual(before);
+		expect((await me.prepare('SELECT count(*)::int AS n FROM settings').first<{ n: number }>())!.n).toBe(1);
+	});
+
 	it('remembers the same paid-back category as D1 does', async () => {
 		const d1 = freshD1();
 		const want = d1

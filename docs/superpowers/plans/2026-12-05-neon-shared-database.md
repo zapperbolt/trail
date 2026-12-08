@@ -69,12 +69,12 @@
   - `pgDb(exec: Exec, userId: number | null): D1Database` (cast, like `testdb.ts` does). `prepare(sql).bind(...args)` with `undefined` → `null`. `first<T>(col?)` gives the first coerced row or `null` (or that column). `all<T>()` gives `{ results }`. `run()` gives `{ meta: { changes: rowCount ?? 0 } }`. `batch(stmts)` makes one `exec` call with all of them and returns `{ results }[]`.
   - `neonExec(url: string): Exec` in `neon.ts`: `neon(url, { fullResults: true })`, then always `sql.transaction([...])`, prepending the `set_config` query when `userId !== null` and dropping its result.
 
-- [ ] **Step 1: Install the driver**
+- [x] **Step 1: Install the driver**
 
 Run: `npm i @neondatabase/serverless`
 Expected: added to `dependencies`.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 ```ts
 // src/lib/server/pg.test.ts
@@ -118,21 +118,21 @@ describe('pgDb', () => {
 });
 ```
 
-- [ ] **Step 3: Run to see them fail**
+- [x] **Step 3: Run to see them fail**
 
 Run: `npx vitest run src/lib/server/pg.test.ts`
 Expected: FAIL, `Cannot find module './pg'`.
 
-- [ ] **Step 4: Implement `pg.ts` and `neon.ts` to the interfaces above**
+- [x] **Step 4: Implement `pg.ts` and `neon.ts` to the interfaces above**
 
 `translatePlaceholders` is a single left-to-right scan with an `inQuote` flag and a running `max`. `neon.ts` holds no logic beyond building the transaction.
 
-- [ ] **Step 5: Run to see them pass, then the whole suite**
+- [x] **Step 5: Run to see them pass, then the whole suite**
 
 Run: `npx vitest run`
 Expected: 140 existing tests + the new ones PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/lib/server/pg.ts src/lib/server/neon.ts src/lib/server/pg.test.ts package.json package-lock.json
@@ -169,12 +169,12 @@ git commit -m "Postgres adapter with the same shape as D1"
 
 `scripts/pg-migrate.mjs`: reads `process.env.MIGRATE_URL` and connects with `pg.Client`. Creates `schema_migrations(name text primary key, applied_at timestamptz default now())`. Applies each `pg/migrations/*.sql` not yet recorded, each in its own transaction, in name order. Exits non-zero on the first error.
 
-- [ ] **Step 1: Install**
+- [x] **Step 1: Install**
 
 Run: `npm i -D @electric-sql/pglite pg`
 Expected: both in `devDependencies`.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 ```ts
 // src/lib/server/rls.test.ts
@@ -219,19 +219,19 @@ describe('row-level security', () => {
 });
 ```
 
-- [ ] **Step 3: Run to see them fail**
+- [x] **Step 3: Run to see them fail**
 
 Run: `npx vitest run src/lib/server/rls.test.ts`
 Expected: FAIL, `Cannot find module './pgtest'`.
 
-- [ ] **Step 4: Write `pg/migrations/0001_baseline.sql`, `src/lib/server/pgtest.ts` and `scripts/pg-migrate.mjs` to the decisions above**
+- [x] **Step 4: Write `pg/migrations/0001_baseline.sql`, `src/lib/server/pgtest.ts` and `scripts/pg-migrate.mjs` to the decisions above**
 
-- [ ] **Step 5: Run to see them pass, then the whole suite**
+- [x] **Step 5: Run to see them pass, then the whole suite**
 
 Run: `npx vitest run`
 Expected: all PASS (the old tests still use `testdb.ts` on SQLite).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add pg scripts/pg-migrate.mjs src/lib/server/pgtest.ts src/lib/server/rls.test.ts package.json package-lock.json
@@ -261,7 +261,7 @@ git commit -m "Postgres schema: one database, each person sees only their rows"
   - `hooks.server.ts`: `const env = event.platform?.env ? withDatabase(event.platform.env) : undefined` before the session check. `worker/index.ts`: `email` and `scheduled` pass `withDatabase(env)` on. `app.d.ts` gains `DB_FOR`, `DATABASE_URL` and `MAX_USERS`.
   - `wrangler.jsonc`: delete `d1_databases`, add `"vars": { "MAX_USERS": "100" }`, and add a comment that `DATABASE_URL` is a secret (`wrangler secret put DATABASE_URL`). Local `vite dev` reads it from `.dev.vars` (a Neon dev branch).
 
-- [ ] **Step 1: Rewrite `tenant.test.ts` onto `pgTestDb`**
+- [x] **Step 1: Rewrite `tenant.test.ts` onto `pgTestDb`**
 
 Build the env as `{ DB: t.directory, DB_FOR: t.forUser, RAW: testKv(), INBOX_ADDRESS, OWNER_EMAIL }` in place of `testDb()` plus `DB1..n`. Keep every existing assertion. Replace the slot-count tests with these:
 
@@ -281,19 +281,19 @@ it('changing to an address someone has leaves the account unchanged', async () =
 
 (Use the code-capturing approach `tenant.test.ts` already uses for `CODE_FROM_LOG`.)
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
 Run: `npx vitest run src/lib/server/tenant.test.ts`
 Expected: FAIL (`DB_FOR` is unused and the SQLite-only SQL errors on Postgres).
 
-- [ ] **Step 3: Implement `database.ts` and the `tenant.ts`, hooks, worker, `app.d.ts`, settings and wrangler changes listed above**
+- [x] **Step 3: Implement `database.ts` and the `tenant.ts`, hooks, worker, `app.d.ts`, settings and wrangler changes listed above**
 
-- [ ] **Step 4: Run tests and the type check**
+- [x] **Step 4: Run tests and the type check**
 
 Run: `npx vitest run && npm run check`
 Expected: all PASS. `svelte-check` reports 0 errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A src worker wrangler.jsonc wrangler.adapter.jsonc
@@ -330,12 +330,12 @@ git commit -m "Accounts no longer need a database each; invites capped by MAX_US
 | `ORDER BY nullable_col` | add `NULLS FIRST` to keep SQLite's order |
 | A bare column next to an aggregate, missing from `GROUP BY` | add it to `GROUP BY` |
 
-- [ ] **Step 1: Switch `testdb.ts` to Postgres and update its callers**
+- [x] **Step 1: Switch `testdb.ts` to Postgres and update its callers**
 
 Run: `npx vitest run`
 Expected: many FAILs, each naming a Postgres error. This is the to-do list for Step 3.
 
-- [ ] **Step 2: Add the tests that pin behavior Postgres changes quietly**
+- [x] **Step 2: Add the tests that pin behavior Postgres changes quietly**
 
 ```ts
 // db.test.ts
@@ -345,16 +345,16 @@ it('statement import fills every column from its JSON row', async () => { /* imp
 it('the alert sender check ignores case', async () => { /* from_address 'Alerts@DBS.com' counts as DBS */ });
 ```
 
-- [ ] **Step 3: Port the SQL to the table above until the suite is green**
+- [x] **Step 3: Port the SQL to the table above until the suite is green**
 
 Run: `grep -rnE "OR IGNORE|ON CONFLICT|date\(|strftime|instr\(|json_|LIKE|CAST\(|ORDER BY|GROUP BY" src/lib/server src/routes --include=*.ts`. Then work through the hits.
 
-- [ ] **Step 4: Run everything**
+- [x] **Step 4: Run everything**
 
 Run: `npx vitest run && npm run check && npm run build`
 Expected: all tests PASS (140 + the new ones). 0 type errors. The build succeeds.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A src
@@ -374,7 +374,7 @@ git commit -m "Every query speaks Postgres; tests run on Postgres"
 
 Today `users[turn]` gives each person one hour, so more than 24 people would never run.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it('every person runs exactly once a day', () => {
@@ -387,12 +387,12 @@ it('the owner keeps the 03:00 Singapore slot', () =>
 it('one person failing does not stop the next', async () => { /* runScheduled throws for user 1; user 25 in the same bucket still runs */ });
 ```
 
-- [ ] **Step 2: Run, implement, run again**
+- [x] **Step 2: Run, implement, run again**
 
 Run: `npx vitest run src/lib/server/nightly.test.ts`
 Expected: FAIL, then PASS after implementing.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add src/lib/server/nightly.ts src/lib/server/nightly.test.ts worker/index.ts
@@ -420,7 +420,7 @@ git commit -m "Nightly job runs everyone, however many people there are"
 - `--dry-run` prints row counts per user and table without writing.
 - After copying, it prints a check table: D1 row count vs Neon row count per user and table, and the sum of `amount_minor` from `ledger` per user on both sides. It exits non-zero on any mismatch.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```js
 import { expect, it } from 'vitest';
@@ -435,17 +435,17 @@ it('leaves other settings alone', () =>
 	expect(remapRow('settings', { key: 'theme', value: '3' }, 2)).toMatchObject({ value: '3' }));
 ```
 
-- [ ] **Step 2: Run, implement, run again**
+- [x] **Step 2: Run, implement, run again**
 
 Run: `npx vitest run scripts/d1-to-neon.test.mjs`
 Expected: FAIL, then PASS.
 
-- [ ] **Step 3: Rehearse on a Neon branch**
+- [x] **Step 3: Rehearse on a Neon branch**
 
 Set `MIGRATE_URL` to a throwaway Neon branch. Run `npm run db:migrate`, then `node scripts/d1-to-neon.mjs`, then run the script a second time.
 Expected: the first run's check table shows no mismatches. The second run inserts 0 rows and still shows no mismatches.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add scripts/d1-to-neon.mjs scripts/d1-to-neon.test.mjs

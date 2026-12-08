@@ -21,7 +21,8 @@ Bank ──▶ Gmail ──(filter: auto-forward)──▶ alerts-…@trail.grip
          Cloudflare Email Routing ──▶ Worker email() handler (worker/index.ts)
            1. only known bank senders accepted; anything else bounces
            2. store raw email first (database row + KV body); duplicates ignored
-           3. find every amount → Workers AI picks one + reads merchant/time
+           3. find every amount → a known layout or a learned format reads the rest,
+              otherwise Workers AI picks one + reads merchant/time
            4. gates: every value must literally appear in the email, else "To check"
            5. Postgres transactions (your edits live in user_* columns, never overwritten)
 Phone or computer ──sign in──▶ Home · Activity · Calendar · Insights · Budgets · Accounts · To check · Settings
@@ -92,7 +93,8 @@ Phone or computer ──sign in──▶ Home · Activity · Calendar · Insight
 **Signing in, people and data**
 
 - **Sign in** with a code emailed to you, or a passkey (Face ID, a fingerprint or a security key).
-  The host also has a passcode.
+  The host also has a passcode, which must be 12 characters or more. Settings can sign you out
+  on every device.
 - **More than one person:** the host invites people by email in Settings. Each person gets a
   private forwarding address. Everyone shares one Neon Postgres database, kept apart by row-level
   security. The host can remove a person (their data is erased and the place freed); anyone can change their email or delete their own account.

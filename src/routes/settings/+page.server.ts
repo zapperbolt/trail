@@ -261,6 +261,8 @@ export const actions: Actions = {
 		const action = String(f.get('action') ?? '');
 		const cat = String(f.get('category_id') ?? '');
 		if (!pattern) return fail(400, { error: 'Enter some text to match.' });
+		// A two-letter rule would match half the ledger.
+		if (pattern.length < 3) return fail(400, { error: 'Use at least 3 characters.' });
 		if (action !== 'category' && action !== 'ignore' && action !== 'mark_transfer') return fail(400, { error: 'Pick an action.' });
 		if (action === 'category' && !/^\d+$/.test(cat)) return fail(400, { error: 'Pick a category.' });
 		await addRule(platform!.env.DB, pattern, action, action === 'category' ? Number(cat) : null);

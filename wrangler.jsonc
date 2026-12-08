@@ -22,7 +22,8 @@
 	// to trail-u8) are no longer bound; trail-u9 was freed on 2026-11-30 for Alfred.
 	"kv_namespaces": [
 		{
-			// Raw email bodies (purged after confirmation) + login lockout counters.
+			// Raw email bodies (purged after confirmation), weekly backups and a statement
+			// waiting to be imported. Sign-in counters are in Postgres (auth_limits).
 			// Created 2026-11-19 on the personal account
 			"binding": "RAW",
 			"id": "6407c1ea93bb46fda9adab6c2b3b2d61"

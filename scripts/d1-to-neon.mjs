@@ -77,11 +77,17 @@ export function remapRow(table, row, userId) {
 	if (DIRECTORY.includes(table) || table === 'login_codes') return { ...row };
 
 	const off = offsetFor(userId);
-	const move = (v) => (v === null || v === undefined ? v : Number(v) + off);
+	// Past these, one person's ids would run into the next person's, or into ids made after the copy.
+	if (!(Number(userId) >= 1) || off + RANGE > SEQUENCE_FLOOR) throw new Error(`user ${userId} does not fit: ids are laid out for users 1 to ${SEQUENCE_FLOOR / RANGE}`);
+	const move = (v) => {
+		if (v === null || v === undefined) return v;
+		if (!(Number(v) >= 0 && Number(v) < RANGE)) throw new Error(`an id in ${table} does not fit in one person's range of ${RANGE}`);
+		return Number(v) + off;
+	};
 	const out = { ...row, user_id: Number(userId) };
 	if (ID_TABLES.has(table) && 'id' in out) out.id = move(out.id);
 	for (const c of REF_COLUMNS[table] ?? []) if (c in out) out[c] = move(out[c]);
-	if (table === 'settings' && ID_SETTINGS.has(out.key) && /^\s*\d+\s*$/.test(String(out.value ?? ''))) out.value = String(Number(out.value) + off);
+	if (table === 'settings' && ID_SETTINGS.has(out.key) && /^\s*\d+\s*$/.test(String(out.value ?? ''))) out.value = String(move(out.value));
 	return out;
 }
 

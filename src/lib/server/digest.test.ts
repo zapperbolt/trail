@@ -43,6 +43,8 @@ describe('emails to the owner', () => {
 		expect(await runDigest(db, 'https://example.test', send, new Date('2026-11-22T19:00:00Z'))).toEqual(['budget alert', 'weekly summary']);
 		expect(sent.map((m) => m.subject)).toEqual(["Trail: 80% of this month's budget used", 'Trail: S$85.00 last week']);
 		expect(await getSetting(db, 'budget_alert')).toBe('2026-11:80');
+		// The same Monday again (the job ran twice): the summary is not sent a second time.
+		expect(await runDigest(db, 'https://example.test', send, new Date('2026-11-22T20:00:00Z'))).toEqual([]);
 		// Tuesday: nothing new.
 		expect(await runDigest(db, 'https://example.test', send, new Date('2026-11-23T19:00:00Z'))).toEqual([]);
 		// A failed send is recorded, and the nudge is tried again next time.

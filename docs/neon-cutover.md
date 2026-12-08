@@ -40,6 +40,7 @@ The Neon project's main branch already has `0001_baseline.sql` and `0002_main_ca
 ```
 applying 0003_sign_in_limits.sql
 applying 0004_email_templates.sql
+applying 0005_seed_twice.sql
 up to date
 ```
 
@@ -134,8 +135,9 @@ Cutover is blocked until this is done and recorded at the bottom of this file.
    `npm run db:migrate` (expect only `up to date`), then the step 2 checks (columns: expect 2;
    0003 and 0004: expect `t | t | t | 1`) and `SELECT count(*) FROM users;` (expect 0).
 
-   A branch made before main had 0003 and 0004 (`rehearsal-2` is one) prints
-   `applying 0003_sign_in_limits.sql` and `applying 0004_email_templates.sql` here instead. That is
+   A branch made before main had 0003, 0004 and 0005 (`rehearsal-2` is one) prints
+   `applying 0003_sign_in_limits.sql`, `applying 0004_email_templates.sql` and
+   `applying 0005_seed_twice.sql` here instead. That is
    fine on a rehearsal branch and keeps the data already copied into it.
 3. Copy the real D1 data into the branch. This is the first run of the wrangler-based reader against
    remote D1, so the clean check table below is what proves it works.

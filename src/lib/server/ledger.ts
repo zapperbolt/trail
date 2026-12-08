@@ -30,6 +30,8 @@ export interface LedgerRow {
 	account_label: string | null;
 	/** The account this sits in: the row's own account, or the account its card belongs to. */
 	root_account_id: number | null;
+	/** Which way the money moved on its account; null when a transfer does not say. */
+	flow: 'out' | 'in' | null;
 }
 
 export type MoneyIn = 'earned' | 'other' | 'offset';
@@ -43,7 +45,7 @@ export interface Category {
 }
 
 const SELECT_LEDGER = `
-	SELECT l.*, c.name AS category_name, a.id AS root_account_id,
+	SELECT l.*, c.name AS category_name, a.id AS root_account_id, (SELECT tf.flow FROM transactions tf WHERE tf.id = l.id) AS flow,
 	       CASE WHEN a.id IS NULL THEN NULL ELSE COALESCE(a.nickname, upper(a.institution) || ' •' || a.last4) END AS account_label
 	FROM ledger l
 	LEFT JOIN categories c ON c.id = l.category_id
@@ -108,7 +110,7 @@ export async function monthSummary(db: D1Database, month: string): Promise<Month
 		)
 		.bind(start, end)
 		.all<{ currency: string; income: number; other_in: number; spend: number; refunds: number }>();
-	return rows.results.map((r) => ({ currency: r.currency, income: r.income, otherIn: r.other_in, spend: r.spend - r.refunds, refunds: r.refunds }));
+	return rows.results.map((r) => ({ currency: r.currency, income: r.income, otherIn: r.other_in, spend: Math.max(0, r.spend - r.refunds), refunds: r.refunds }));
 }
 
 /** Rows that count toward totals: not ignored, and not an unconfirmed duplicate. */
@@ -225,7 +227,8 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 			   -- Choosing "Uncategorised" must stick, so the parser's guess goes too.
 			   parsed_category_id = CASE WHEN ?::bigint IS NULL THEN NULL ELSE parsed_category_id END,
 			   needs_review = 0, confirmed_at = ?,
-			   flow = COALESCE(flow, ?)
+			   -- A corrected direction says which way the money went; a transfer does not, so what is known is kept.
+			   flow = COALESCE(?, flow)
 			 WHERE id = ?`
 		)
 		.bind(
@@ -435,8 +438,19 @@ export async function listRules(db: D1Database) {
 	).results;
 }
 
+/** Removes a rule and takes back what it did to rows the owner has not saved. Saved rows keep what they have. */
 export async function deleteRule(db: D1Database, id: number) {
+	const mine = 'rule_id = ? AND confirmed_at IS NULL';
 	await db.batch([
+		db.prepare(`UPDATE transactions SET parsed_category_id = NULL, category_source = NULL WHERE ${mine} AND category_source = 'rule' AND (SELECT action FROM rules WHERE id = rule_id) = 'category'`).bind(id),
+		db.prepare(`UPDATE transactions SET ignored = 0 WHERE ${mine} AND (SELECT action FROM rules WHERE id = rule_id) = 'ignore'`).bind(id),
+		// What the email said before the rule is not kept, so the way the money moved decides.
+		db
+			.prepare(
+				`UPDATE transactions SET parsed_direction = CASE flow WHEN 'in' THEN 'credit' ELSE 'debit' END
+				 WHERE ${mine} AND parsed_direction = 'transfer' AND flow IS NOT NULL AND (SELECT action FROM rules WHERE id = rule_id) = 'mark_transfer'`
+			)
+			.bind(id),
 		db.prepare('UPDATE transactions SET rule_id = NULL WHERE rule_id = ?').bind(id),
 		db.prepare('DELETE FROM rules WHERE id = ?').bind(id)
 	]);
@@ -901,12 +915,9 @@ export async function confirmTransfer(db: D1Database, outId: number, inId: numbe
 		.run();
 }
 
-/** Links money back to the spend it refunds. */
+/** Links money back to the spend it refunds: like money paid back, it is filed under what the spend was for. */
 export async function confirmRefund(db: D1Database, spendId: number, refundId: number) {
-	await db
-		.prepare(`UPDATE transactions SET user_direction = 'refund', refund_of_id = ? WHERE id = ?`)
-		.bind(spendId, refundId)
-		.run();
+	await paidBackFor(db, spendId, refundId);
 }
 
 /** Leaves the second charge of a double out of totals. */
@@ -950,8 +961,8 @@ export async function addSplit(db: D1Database, transactionId: number, categoryId
 	const r = await db
 		.prepare(
 			`INSERT INTO splits (transaction_id, category_id, amount_minor, note)
-			 SELECT ?1::bigint, ?2::bigint, ?3::int, ?4::text
-			 WHERE ?3::int + (SELECT COALESCE(SUM(amount_minor), 0) FROM splits WHERE transaction_id = ?1)
+			 SELECT ?1::bigint, ?2::bigint, ?3::bigint, ?4::text
+			 WHERE ?3::bigint + (SELECT COALESCE(SUM(amount_minor), 0) FROM splits WHERE transaction_id = ?1)
 			       < (SELECT amount_minor FROM ledger WHERE id = ?1)`
 		)
 		.bind(transactionId, categoryId, amountMinor, note)
@@ -1031,6 +1042,21 @@ export async function deleteCategory(db: D1Database, id: number) {
 	const c = await db.prepare('SELECT name FROM categories WHERE id = ?').bind(id).first<{ name: string }>();
 	if (!c || c.name === 'Other') return;
 	await db.batch([
+		// Money in that this category turned into refunds is money in again (see setCategoryType).
+		db
+			.prepare(
+				`UPDATE transactions SET parsed_direction = 'credit'
+				 WHERE parsed_direction = 'refund' AND user_direction IS NULL AND refund_of_id IS NULL
+				   AND COALESCE(user_category_id, parsed_category_id) = ?1 AND (SELECT money_in FROM categories WHERE id = ?1) = 'offset'`
+			)
+			.bind(id),
+		db
+			.prepare(
+				`UPDATE transactions SET user_direction = 'credit'
+				 WHERE user_direction = 'refund' AND refund_of_id IS NULL
+				   AND COALESCE(user_category_id, parsed_category_id) = ?1 AND (SELECT money_in FROM categories WHERE id = ?1) = 'offset'`
+			)
+			.bind(id),
 		db.prepare('UPDATE transactions SET user_category_id = NULL WHERE user_category_id = ?').bind(id),
 		db.prepare(`UPDATE transactions SET parsed_category_id = NULL, category_source = NULL WHERE parsed_category_id = ?`).bind(id),
 		db.prepare('UPDATE splits SET category_id = NULL WHERE category_id = ?').bind(id),

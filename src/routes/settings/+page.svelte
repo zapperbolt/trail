@@ -77,7 +77,8 @@
 					rp: { name: 'Trail', id: o.rpId },
 					user: { id: b64url.decode(o.userId), name: 'Trail', displayName: 'Trail' },
 					pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-					authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+					// Kept on the device under this site's name, so signing in needs no list of passkeys from the server.
+					authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
 					excludeCredentials: data.passkeys.map((k) => ({ type: 'public-key' as const, id: b64url.decode(k.id) })),
 					attestation: 'none',
 					timeout: 60_000

@@ -5,15 +5,17 @@ import { pgDb, type Exec } from './pg';
 
 /**
  * Row-level security only holds if the app's role is not a superuser, has no
- * BYPASSRLS and does not own (or belong to the owner of) the tables. Throws an
- * Error named 'UnsafeDatabaseRole' otherwise; hooks answer 503.
+ * BYPASSRLS and does not own (or belong to the owner of) the tables, and if it
+ * is switched on for them. `transactions` stands for them all, and it is the one
+ * the app's own queries reach, not a table of that name in another schema. Throws
+ * an Error named 'UnsafeDatabaseRole' otherwise; hooks answer 503.
  */
 export async function checkRole(exec: Exec): Promise<void> {
 	const [r] = await exec(
 		[
 			{
-				text: `SELECT r.rolbypassrls AS bypass, r.rolsuper AS super, pg_has_role(current_user, c.relowner, 'MEMBER') AS owns
-				 FROM pg_roles r, pg_class c WHERE r.rolname = current_user AND c.relname = 'transactions'`,
+				text: `SELECT r.rolbypassrls AS bypass, r.rolsuper AS super, pg_has_role(current_user, c.relowner, 'MEMBER') AS owns, c.relrowsecurity AS guarded
+				 FROM pg_roles r, pg_class c WHERE r.rolname = current_user AND c.oid = to_regclass('transactions')`,
 				params: []
 			}
 		],
@@ -21,8 +23,8 @@ export async function checkRole(exec: Exec): Promise<void> {
 	);
 	const row = r.rows[0];
 	// No row (no transactions table, or no role row) fails closed too.
-	if (!row || row.bypass || row.super || row.owns) {
-		const e = new Error('DATABASE_URL must be the trail_app login role: not a superuser, no BYPASSRLS, not the table owner');
+	if (!row || row.bypass || row.super || row.owns || !row.guarded) {
+		const e = new Error('DATABASE_URL must be the trail_app login role: not a superuser, no BYPASSRLS, not the table owner, and row-level security must be on');
 		e.name = 'UnsafeDatabaseRole';
 		throw e;
 	}

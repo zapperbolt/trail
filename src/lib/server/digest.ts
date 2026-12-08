@@ -60,8 +60,7 @@ export function budgetMail(mark: 80 | 100, spent: number, budget: number, site: 
 	return { subject: mark === 100 ? 'Trail: over budget this month' : 'Trail: 80% of this month\'s budget used', text: `${text}\n\n${site}/budgets\n\nTurn these emails off in Settings.` };
 }
 
-/** Run by the daily cron (03:00 in Singapore). Sends what is due and records how it went. */
-/** Sends what is due for one person. Their month starts on their own pay day. */
+/** Sends what is due for one person and records how it went. Their month starts on their own pay day. */
 export async function runDigest(db: D1Database, site: string, send: Send, now = new Date()): Promise<string[]> {
 	return withPayRule(await readPayRule(db), () => digestFor(db, site, send, now));
 }
@@ -70,15 +69,19 @@ async function digestFor(db: D1Database, site: string, send: Send, now: Date): P
 	if ((await getSetting(db, 'digest')) === '0') return [];
 	const done: string[] = [];
 	const attempt = async (what: string, mail: Mail) => {
+		let error: string | null = null;
 		try {
 			await send(mail);
 			done.push(what);
-			await setSetting(db, 'digest_status', JSON.stringify({ at: now.toISOString(), ok: true, what }));
-			return true;
 		} catch (err) {
-			await setSetting(db, 'digest_status', JSON.stringify({ at: now.toISOString(), ok: false, what, error: String(err instanceof Error ? err.message : err).slice(0, 200) }));
-			return false;
+			error = String(err instanceof Error ? err.message : err).slice(0, 200);
 		}
+		// Recording how it went is apart from sending: if this write fails, a sent email
+		// still counts as sent, so it is not sent again tomorrow.
+		await setSetting(db, 'digest_status', JSON.stringify(error === null ? { at: now.toISOString(), ok: true, what } : { at: now.toISOString(), ok: false, what, error })).catch((err) =>
+			console.error('[digest] status not recorded', { kind: err instanceof Error ? err.name : typeof err })
+		);
+		return error === null;
 	};
 
 	const month = currentMonth(now);
@@ -93,6 +96,8 @@ async function digestFor(db: D1Database, site: string, send: Send, now: Date): P
 	// Monday morning in Singapore: the week that just ended.
 	if (new Date(now.getTime() + SGT).getUTCDay() === 1) {
 		const w = lastWeek(now);
+		// Once a week: a job that runs twice on a Monday must not send it twice.
+		if ((await getSetting(db, 'weekly_sent')) === w.end) return done;
 		const [spent, before, cats, toCheck] = await Promise.all([
 			spendBetween(db, w.start, w.end),
 			spendBetween(db, w.prevStart, w.start),
@@ -100,7 +105,9 @@ async function digestFor(db: D1Database, site: string, send: Send, now: Date): P
 			reviewCount(db)
 		]);
 		const top = cats.filter((c) => c.currency === 'SGD').slice(0, 3);
-		await attempt('weekly summary', weeklyMail({ spent, before, top, toCheck, month: { spent: monthSpent, budget }, site }));
+		if (await attempt('weekly summary', weeklyMail({ spent, before, top, toCheck, month: { spent: monthSpent, budget }, site }))) {
+			await setSetting(db, 'weekly_sent', w.end);
+		}
 	}
 	return done;
 }

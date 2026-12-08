@@ -38,6 +38,9 @@ export function toMinor(amount: string, currency: string): number | null {
 	if (!m) return null;
 	const exp = exponentOf(currency);
 	const frac = m[2] ?? '';
+	// "15.000" in a currency with no cents may be fifteen thousand (a dot between thousands)
+	// or fifteen: not guessed.
+	if (exp === 0 && frac.length === 3) return null;
 	if (frac.length > exp) {
 		// Tolerate trailing zeros like "1000.00" for a 0-decimal currency.
 		if (!/^0+$/.test(frac.slice(exp))) return null;

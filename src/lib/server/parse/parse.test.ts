@@ -159,6 +159,16 @@ describe('gates', () => {
 		expect(r).toMatchObject({ parse_path: 'fallback', needs_review: true, amount_minor: 1250, direction: 'debit' });
 	});
 
+	it('does not take four digits out of a longer number as the account', () => {
+		const body = 'Paid S$5.00 to SHOP on 08 Mar 2026, reference 20261234';
+		const read = (last4: string) =>
+			applyGates(body, findAmountCandidates(body), { direction: 'debit', amount_choice: 0, counterparty: 'SHOP', account_last4: last4, occurred_at: null, confidence: 0.9 }, hints, now, now);
+		expect(read('6123')).toMatchObject({ account_last4: null, needs_review: true });
+		expect(read('6123').review_reasons).toContain('account digits not found in email');
+		// Four digits standing alone are still accepted.
+		expect(read('2026').account_last4).toBe('2026');
+	});
+
 	it('repairs a wrong year on alerts that omit it (DBS "18 Nov 20:21 SGT")', () => {
 		const emailDate = '2026-11-18T12:21:33.000Z';
 		const r = applyGates(
@@ -248,5 +258,44 @@ describe('writtenTime', () => {
 		const r = applyGates(body, candidates as never, extraction, { bank: 'dbs', direction: 'debit' } as never, sent, sent);
 		expect(r.occurred_at).toBe('2026-11-12T13:22:00.000Z');
 		expect(r.needs_review).toBe(false);
+	});
+});
+
+describe('amounts that are easy to misread', () => {
+	const found = (text: string) => findAmountCandidates(text).map((c) => `${c.currency} ${c.minor}`);
+	it('does not join a number to a currency on the next line', () => {
+		expect(found('Ref 12345\nSGD 5.00')).toEqual(['SGD 500']);
+	});
+	it('does not read an amount again with the currency of the next one', () => {
+		expect(found('Charged USD 5.00 SGD 6.80 to your card')).toEqual(['USD 500', 'SGD 680']);
+	});
+	it('takes the currency code written beside a bare dollar sign', () => {
+		expect(found('You paid USD $5.00 today')).toEqual(['USD 500']);
+		expect(found('You paid $5.00 USD today')).toEqual(['USD 500']);
+		expect(found('You paid $5.00 today')).toEqual(['SGD 500']);
+		// A word that is not a currency changes nothing.
+		expect(found('PAY $5.00 NOW')).toEqual(['SGD 500']);
+	});
+	it('does not guess whether a dot in a currency with no cents is thousands', async () => {
+		const { hasUnreadAmount } = await import('./candidates');
+		expect(toMinor('15.000', 'IDR')).toBeNull();
+		expect(toMinor('1000.00', 'JPY')).toBe(1000);
+		expect(found('Rp 15.000')).toEqual([]);
+		expect(hasUnreadAmount('Rp 15.000')).toBe(true);
+		expect(hasUnreadAmount('SGD 5.00')).toBe(false);
+		expect(hasUnreadAmount('Your one-time password is 123456')).toBe(false);
+	});
+});
+
+describe('writtenTime, at the edges', () => {
+	it('puts a transaction just after midnight on New Year in the new year', () => {
+		// The email is stamped 23:59:30 on 31 December in Singapore; the bank wrote 00:01 on 1 January.
+		expect(writtenTime('Date & Time: 1 Jan 00:01 (SGT)', '2026-12-31T15:59:30.000Z')).toBe('2026-12-31T16:01:00.000Z');
+	});
+	it('reads "p.m." and "a.m." written with dots', () => {
+		expect(writtenTime('on 12 Nov 2026 9.22 p.m. at SHOP', '2026-11-12T13:30:00.000Z')).toBe('2026-11-12T13:22:00.000Z');
+		expect(writtenTime('on 12 Nov 2026 12.05 a.m. at SHOP', '2026-11-12T13:30:00.000Z')).toBe('2026-11-11T16:05:00.000Z');
+		// Not the start of a word.
+		expect(writtenTime('on 12 Nov 2026 9:22 amount due', '2026-11-12T13:30:00.000Z')).toBe('2026-11-12T01:22:00.000Z');
 	});
 });

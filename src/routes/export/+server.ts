@@ -2,19 +2,23 @@ import { searchLedger } from '$lib/server/ledger';
 import { toCsv } from '$lib/server/insights';
 import { readSearch } from '$lib/server/search';
 import { exponentOf } from '$lib/server/parse/currency';
+import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
 const TYPE: Record<string, string> = { debit: 'Spent', credit: 'Received', refund: 'Refund', transfer: 'Transfer' };
+const MOST = 20_000;
 
 /** CSV of the Activity list with the same filters. */
 export const GET: RequestHandler = async ({ url, platform }) => {
 	const s = readSearch(url);
-	const rows = await searchLedger(platform!.env.DB, s.search, 20_000);
+	const rows = await searchLedger(platform!.env.DB, s.search, MOST + 1);
+	// A file cut short would look complete, so it is not handed over.
+	if (rows.length > MOST) throw error(400, 'That is more than 20,000 rows. Choose a shorter period and export again.');
 	const body = toCsv(
 		['Date (Singapore)', 'Type', 'Amount', 'Currency', 'Name', 'Category', 'Account', 'Note', 'In totals'],
 		rows.map((r) => {
 			const exp = exponentOf(r.currency ?? 'SGD');
-			const signed = r.amount_minor === null ? null : (r.direction === 'debit' ? -r.amount_minor : r.amount_minor) / 10 ** exp;
+			const signed = r.amount_minor === null ? null : (r.direction === 'debit' || (r.direction === 'transfer' && r.flow === 'out') ? -r.amount_minor : r.amount_minor) / 10 ** exp;
 			return [
 				new Date(Date.parse(r.occurred_at) + 8 * 3_600_000).toISOString().slice(0, 16).replace('T', ' '),
 				TYPE[r.direction ?? ''] ?? '',

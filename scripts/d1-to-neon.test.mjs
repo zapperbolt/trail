@@ -8,6 +8,15 @@ it('the owner keeps ids; user 3 is offset by 2e9', () => {
 	expect(remapRow('transactions', { id: 5, account_id: 2, refund_of_id: null }, 1)).toMatchObject({ id: 5, account_id: 2, refund_of_id: null, user_id: 1 });
 	expect(remapRow('transactions', { id: 5, account_id: 2, transfer_group_id: 4 }, 3)).toMatchObject({ id: 2_000_000_005, account_id: 2_000_000_002, transfer_group_id: 2_000_000_004, user_id: 3 });
 });
+it('refuses an id or a person that would not fit in their range', () => {
+	// An id this high would land among the next person's rows.
+	expect(() => remapRow('transactions', { id: 1_000_000_000 }, 2)).toThrow(/does not fit/);
+	expect(() => remapRow('transactions', { id: 5, account_id: 1_000_000_000 }, 2)).toThrow(/does not fit/);
+	expect(remapRow('transactions', { id: 999_999_999 }, 2).id).toBe(1_999_999_999);
+	// Person 101's range would start where ids made after the copy start.
+	expect(() => remapRow('transactions', { id: 1 }, 101)).toThrow(/does not fit/);
+	expect(remapRow('transactions', { id: 1 }, 100).id).toBe(99_000_000_001);
+});
 it('remaps the category id stored in settings', () =>
 	expect(remapRow('settings', { key: 'paid_back_category', value: '14' }, 2)).toMatchObject({ value: '1000000014' }));
 it('leaves other settings alone', () =>

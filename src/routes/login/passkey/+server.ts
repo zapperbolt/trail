@@ -4,13 +4,16 @@ import { clearFailures, isLockedOut, recordFailure, startSession } from '$lib/se
 import { ensureSeeded } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
-/** What the browser needs to ask the device for a sign-in. */
+/**
+ * What the browser needs to ask the device for a sign-in. No list of passkeys goes out:
+ * anyone can call this, and the device finds its own passkey for this site.
+ */
 export const GET: RequestHandler = async ({ platform, url }) => {
 	const env = platform!.env;
-	const keys = await env.DB.prepare('SELECT id FROM passkeys').all<{ id: string }>();
-	if (keys.results.length === 0) throw error(404, 'No passkey has been added.');
+	const any = await env.DB.prepare('SELECT 1 AS one FROM passkeys LIMIT 1').first<{ one: number }>();
+	if (!any) throw error(404, 'No passkey has been added.');
 	if (!env.SESSION_SECRET) throw error(503, 'App is not configured yet.');
-	return json({ challenge: await newChallenge(env.SESSION_SECRET), rpId: url.hostname, ids: keys.results.map((k) => k.id) });
+	return json({ challenge: await newChallenge(env.SESSION_SECRET), rpId: url.hostname });
 };
 
 /** Checks the device's answer and, when it holds, starts a session exactly as the passcode does. */

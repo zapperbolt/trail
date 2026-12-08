@@ -52,6 +52,44 @@ describe('accounts', () => {
 		expect(await checkCode(env, SECRET, 'stranger@example.test', '123456')).toBeNull();
 		expect(await userByEmail(env.DB, 'stranger@example.test')).toBeNull();
 	});
+	it('answers a stranger who keeps asking exactly as it answers a member', async () => {
+		const { env, send, mail } = await world();
+		const asks = async (email: string) => {
+			const out: string[] = [];
+			let at = new Date('2026-11-20T00:00:00Z');
+			// Six asks 40 seconds apart, one straight after the last, then one after the quarter hour.
+			for (let i = 0; i < 6; i++, at = new Date(at.getTime() + 40_000)) out.push(await requestCode(env, SECRET, email, send, at));
+			out.push(await requestCode(env, SECRET, email, send, new Date(at.getTime() - 39_000)));
+			out.push(await requestCode(env, SECRET, email, send, new Date('2026-11-20T00:16:00Z')));
+			// A second press moments later sends nothing new and says the same.
+			out.push(await requestCode(env, SECRET, email, send, new Date('2026-11-20T00:16:05Z')));
+			return out;
+		};
+		const member = await asks('owner@example.test');
+		expect(member).toEqual(['sent', 'sent', 'sent', 'sent', 'wait', 'wait', 'wait', 'sent', 'sent']);
+		expect(await asks('stranger@example.test')).toEqual(member);
+		expect(mail.every((m) => m.to === 'owner@example.test')).toBe(true);
+		// Nothing readable about either address is kept with the counters.
+		const keys = (await env.DB.prepare('SELECT key FROM auth_limits').all<{ key: string }>()).results.map((r) => r.key).join(' ');
+		expect(keys).not.toMatch(/example\.test/);
+	});
+	it('keeps no readable address with the count of wrong codes', async () => {
+		const { env, send } = await world();
+		await requestCode(env, SECRET, 'owner@example.test', send);
+		await checkCode(env, SECRET, 'owner@example.test', '111111');
+		const keys = (await env.DB.prepare('SELECT key FROM auth_limits').all<{ key: string }>()).results.map((r) => r.key);
+		expect(keys.length).toBeGreaterThan(0);
+		expect(keys.join(' ')).not.toMatch(/example\.test/);
+	});
+	it('lets one place ask for ten codes in a quarter hour, and no more', async () => {
+		const { env } = await world();
+		const { codeAskAllowed } = await import('./session');
+		const at = new Date('2026-11-20T00:00:00Z');
+		for (let i = 0; i < 10; i++) expect(await codeAskAllowed(env.DB, '203.0.113.9', at)).toBe(true);
+		expect(await codeAskAllowed(env.DB, '203.0.113.9', at)).toBe(false);
+		expect(await codeAskAllowed(env.DB, '203.0.113.10', at)).toBe(true);
+		expect(await codeAskAllowed(env.DB, '203.0.113.9', new Date(at.getTime() + 16 * 60_000))).toBe(true);
+	});
 	it('stops guessing after five wrong codes, and a code runs out', async () => {
 		const { env, send, codeFor } = await world();
 		await requestCode(env, SECRET, 'owner@example.test', send);
@@ -255,6 +293,11 @@ describe('keeping people apart', () => {
 		expect(await deliver(friend.inbox.toUpperCase(), 'm1')).toBe('');
 		expect(await deliver('alerts-owner@example.test', 'm2')).toBe('');
 		expect(await deliver('alerts-nobody@example.test', 'm3')).toBe('No such address.');
+		// A bank's address written into the display name is not the sender.
+		let bounced = '';
+		const forged = new Headers({ from: '"<ibanking.alert@dbs.com>" <someone@elsewhere.example>', 'message-id': '<m4@elsewhere>' });
+		await handleEmail({ to: friend.inbox, headers: forged, raw: alert('m4'), setReject: (r: string) => (bounced = r) } as unknown as ForwardableEmailMessage, { ...env, AI: null } as never);
+		expect(bounced).toBe('This address only accepts bank alerts.');
 		const [owner] = await listUsers(env.DB);
 		expect(await searchLedger(tenantEnv(env, friend).DB, ANY)).toHaveLength(1);
 		expect(await searchLedger(tenantEnv(env, owner).DB, ANY)).toHaveLength(1);
