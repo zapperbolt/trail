@@ -61,6 +61,54 @@ describe('accounts', () => {
 		await requestCode(env, SECRET, 'owner@example.test', send, then);
 		expect(await checkCode(env, SECRET, 'owner@example.test', codeFor('owner@example.test'), new Date(then.getTime() + 11 * 60_000))).toBeNull();
 	});
+	it('stops guessing an address for an hour after fifteen tries, however many codes are asked for', async () => {
+		const { env, send, codeFor } = await world();
+		const email = 'owner@example.test';
+		let at = new Date('2026-11-20T00:00:00Z');
+		// Three fresh codes, five wrong guesses each: every one is inside its own code's allowance.
+		for (let round = 0; round < 3; round++) {
+			at = new Date(at.getTime() + 16 * 60_000);
+			await requestCode(env, SECRET, email, send, at);
+			for (let i = 0; i < 5; i++) expect(await checkCode(env, SECRET, email, '111111', at)).toBeNull();
+		}
+		// A fourth code, and the right one: refused until the hour is over.
+		at = new Date(at.getTime() + 16 * 60_000);
+		await requestCode(env, SECRET, email, send, at);
+		expect(await checkCode(env, SECRET, email, codeFor(email), at)).toBeNull();
+		const later = new Date(at.getTime() + 61 * 60_000);
+		await requestCode(env, SECRET, email, send, later);
+		expect(await checkCode(env, SECRET, email, codeFor(email), later)).toMatchObject({ email });
+	});
+	it('the right code clears the count of tries, so someone else\'s wrong guesses do not add up against it', async () => {
+		const { env, send, codeFor } = await world();
+		const email = 'owner@example.test';
+		let at = new Date('2026-11-20T00:00:00Z');
+		const round = async (code: () => string, times: number) => {
+			at = new Date(at.getTime() + 6 * 60_000);
+			await requestCode(env, SECRET, email, send, at);
+			let out = null;
+			for (let i = 0; i < times; i++) out = await checkCode(env, SECRET, email, code(), at);
+			return out;
+		};
+		// Twenty wrong tries inside one hour, with a right code in the middle and at the end.
+		await round(() => '111111', 5);
+		await round(() => '111111', 5);
+		expect(await round(() => codeFor(email), 1)).toMatchObject({ email });
+		await round(() => '111111', 5);
+		await round(() => '111111', 5);
+		expect(await round(() => codeFor(email), 1)).toMatchObject({ email });
+	});
+	it('counts every try, so tries sent together get no more than one code allows', async () => {
+		const { env, send, codeFor } = await world();
+		const email = 'owner@example.test';
+		const at = new Date('2026-11-20T00:00:00Z');
+		await requestCode(env, SECRET, email, send, at);
+		await Promise.all(Array.from({ length: 8 }, () => checkCode(env, SECRET, email, '111111', at)));
+		// The five tries are used up, so even the right code is refused now.
+		expect(await checkCode(env, SECRET, email, codeFor(email), at)).toBeNull();
+		const row = await env.DB.prepare('SELECT tries FROM login_codes WHERE email = ?').bind(email).first<{ tries: number }>();
+		expect(row?.tries).toBe(5);
+	});
 	it('limits how many codes can be asked for', async () => {
 		const { env, send } = await world();
 		const now = new Date('2026-11-20T00:00:00Z');

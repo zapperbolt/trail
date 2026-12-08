@@ -9,7 +9,8 @@ export const GET: RequestHandler = async ({ platform, url }) => {
 	const env = platform!.env;
 	const keys = await env.DB.prepare('SELECT id FROM passkeys').all<{ id: string }>();
 	if (keys.results.length === 0) throw error(404, 'No passkey has been added.');
-	return json({ challenge: await newChallenge(env.RAW), rpId: url.hostname, ids: keys.results.map((k) => k.id) });
+	if (!env.SESSION_SECRET) throw error(503, 'App is not configured yet.');
+	return json({ challenge: await newChallenge(env.SESSION_SECRET), rpId: url.hostname, ids: keys.results.map((k) => k.id) });
 };
 
 /** Checks the device's answer and, when it holds, starts a session exactly as the passcode does. */
@@ -17,23 +18,25 @@ export const POST: RequestHandler = async ({ request, platform, url, cookies, ge
 	const env = platform!.env;
 	if (!env.SESSION_SECRET) throw error(503, 'App is not configured yet.');
 	const ip = getClientAddress();
-	if (await isLockedOut(env.RAW, ip)) throw error(429, 'Too many attempts. Try again in 15 minutes.');
+	if (await isLockedOut(env.DB, ip)) throw error(429, 'Too many attempts. Try again in 15 minutes.');
 
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	const text = (k: string) => (typeof body?.[k] === 'string' ? (body[k] as string) : '');
-	const key = await env.DB.prepare('SELECT id, public_key, counter, user_id FROM passkeys WHERE id = ?').bind(text('id')).first<StoredPasskey & { user_id: number }>();
+	const key = await env.DB.prepare('SELECT p.id, p.public_key, p.counter, p.user_id, u.session_epoch FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = ?')
+		.bind(text('id'))
+		.first<StoredPasskey & { user_id: number; session_epoch: number }>();
 	const client = readClientData(text('clientDataJSON'), 'webauthn.get', url.origin);
 	const counter =
-		key && client && (await useChallenge(env.RAW, client.challenge))
+		key && client && (await useChallenge(env.DB, env.SESSION_SECRET, client.challenge))
 			? await verifyAssertion(key, { clientDataJSON: text('clientDataJSON'), authenticatorData: text('authenticatorData'), signature: text('signature') }, url.hostname)
 			: null;
 	if (!key || counter === null) {
-		await recordFailure(env.RAW, ip);
+		await recordFailure(env.DB, ip);
 		throw error(401, 'That did not work. Use your passcode.');
 	}
 	await env.DB.prepare('UPDATE passkeys SET counter = ? WHERE id = ?').bind(counter, key.id).run();
-	await clearFailures(env.RAW, ip);
+	await clearFailures(env.DB, ip);
 	await ensureSeeded(env, key.user_id);
-	await startSession(cookies, env.SESSION_SECRET, key.user_id);
+	await startSession(cookies, env.SESSION_SECRET, key.user_id, key.session_epoch);
 	return json({ ok: true });
 };

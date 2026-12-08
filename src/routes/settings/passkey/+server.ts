@@ -6,7 +6,7 @@ import type { RequestHandler } from './$types';
 const MAX_KEYS = 10;
 
 export const GET: RequestHandler = async ({ platform, url }) => {
-	return json({ challenge: await newChallenge(platform!.env.RAW), rpId: url.hostname, userId: b64url.encode(crypto.getRandomValues(new Uint8Array(16))) });
+	return json({ challenge: await newChallenge(platform!.env.SESSION_SECRET), rpId: url.hostname, userId: b64url.encode(crypto.getRandomValues(new Uint8Array(16))) });
 };
 
 export const POST: RequestHandler = async ({ request, platform, url, locals }) => {
@@ -14,7 +14,7 @@ export const POST: RequestHandler = async ({ request, platform, url, locals }) =
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	const text = (k: string) => (typeof body?.[k] === 'string' ? (body[k] as string) : '');
 	const client = readClientData(text('clientDataJSON'), 'webauthn.create', url.origin);
-	if (!client || !(await useChallenge(env.RAW, client.challenge))) throw error(400, 'That took too long. Try again.');
+	if (!client || !(await useChallenge(env.CONTROL, env.SESSION_SECRET, client.challenge))) throw error(400, 'That took too long. Try again.');
 	if (body?.alg !== -7 || !(await validPublicKey(text('publicKey')))) throw error(400, 'This device offers a kind of passkey Trail cannot use.');
 	const id = text('id');
 	if (!/^[\w-]{10,400}$/.test(id)) throw error(400, 'Bad passkey.');

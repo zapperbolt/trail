@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { b64url, derToRaw, readClientData, verifyAssertion, type StoredPasskey } from './passkey';
+import { afterEach, describe, expect, it } from 'vitest';
+import { b64url, derToRaw, newChallenge, readClientData, useChallenge, verifyAssertion, type StoredPasskey } from './passkey';
+import { closeTestDbs, pgTestDb } from './pgtest';
+
+afterEach(closeTestDbs);
 
 const RP = 'example.test';
 const ORIGIN = 'https://example.test';
@@ -62,5 +65,31 @@ describe('passkey sign-in', () => {
 		raw[32] = 0;
 		expect(derToRaw(rawToDer(raw))).toEqual(raw);
 		expect(derToRaw(new Uint8Array([1, 2, 3]))).toBeNull();
+	});
+});
+
+describe('passkey challenge', () => {
+	const now = new Date('2026-12-07T04:00:00.000Z');
+	const SECRET = 'test-secret';
+
+	it('is made without storing anything, and works once', async () => {
+		const { directory: db } = await pgTestDb();
+		const challenge = await newChallenge(SECRET, now);
+		expect(challenge).toMatch(/^[\w-]{20,100}$/);
+		expect((await db.prepare('SELECT COUNT(*) AS n FROM auth_limits').first<{ n: number }>())?.n).toBe(0);
+		expect(await useChallenge(db, SECRET, challenge, now)).toBe(true);
+		expect(await useChallenge(db, SECRET, challenge, now)).toBe(false);
+	});
+
+	it('refuses one that is made up, changed, from another secret or older than five minutes', async () => {
+		const { directory: db } = await pgTestDb();
+		const challenge = await newChallenge(SECRET, now);
+		expect(await useChallenge(db, SECRET, b64url.encode(crypto.getRandomValues(new Uint8Array(36))), now)).toBe(false);
+		expect(await useChallenge(db, SECRET, challenge.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')), now)).toBe(false);
+		expect(await useChallenge(db, 'other', challenge, now)).toBe(false);
+		expect(await useChallenge(db, SECRET, challenge, new Date(now.getTime() + 301_000))).toBe(false);
+		expect(await useChallenge(db, SECRET, 'short', now)).toBe(false);
+		// None of those used it up.
+		expect(await useChallenge(db, SECRET, challenge, now)).toBe(true);
 	});
 });

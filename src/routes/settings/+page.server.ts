@@ -1,11 +1,11 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import { HEX, MODES, readPresets, type Mode } from '$lib/themes';
 import { bankKey, BUILTIN_BANKS, cleanDomain, parseBanks } from '$lib/server/banks';
 import { cleanRule } from '$lib/payday';
 import { applyBuiltinCategories, eraseStep, wipeStep } from '$lib/server/maintenance';
 import { SESSION_COOKIE } from '$lib/server/session';
 import { listPasskeys } from '$lib/server/passkey';
-import { confirmEmailChange, controlEnv, invite, listInvites, listUsers, removeUser, requestEmailChange, maxUsers, tenantEnv, uninvite, userByEmail, userById } from '$lib/server/tenant';
+import { confirmEmailChange, controlEnv, invite, listInvites, listUsers, removeUser, requestEmailChange, maxUsers, signOutEverywhere, tenantEnv, uninvite, userByEmail, userById } from '$lib/server/tenant';
 import {
 	addCategory,
 	isCategoryType,
@@ -172,6 +172,12 @@ export const actions: Actions = {
 			return fail(400, { emailSentTo: email.trim().toLowerCase(), emailError: 'That code is wrong or has run out.' });
 		}
 		return { emailChanged: true };
+	},
+	/** Ends every session this person has, on every device, this one included. */
+	signOutEverywhere: async ({ platform, locals, cookies }) => {
+		await signOutEverywhere(platform!.env.CONTROL, locals.user!.id);
+		cookies.delete(SESSION_COOKIE, { path: '/' });
+		throw redirect(303, '/login');
 	},
 	removePasskey: async ({ request, platform, locals }) => {
 		const id = String((await request.formData()).get('id') ?? '');

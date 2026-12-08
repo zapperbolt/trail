@@ -18,6 +18,13 @@ describe('session cookie', () => {
 		expect(await verifySession(secret, token, now + 366 * 86_400_000)).toBeNull();
 		expect(await verifySession(secret, undefined, now)).toBeNull();
 	});
+	it('carries which sign-in round it belongs to, and a token from before rounds counts as round 0', async () => {
+		expect(await verifySession(secret, await createSession(secret, 7, now), now)).toMatchObject({ userId: 7, epoch: 0 });
+		const token = await createSession(secret, 7, now, 3);
+		expect(await verifySession(secret, token, now)).toMatchObject({ userId: 7, epoch: 3 });
+		// The round is signed: it cannot be edited to match.
+		expect(await verifySession(secret, token.replace('.7.3.', '.7.4.'), now)).toBeNull();
+	});
 });
 
 describe('crypto helpers', () => {

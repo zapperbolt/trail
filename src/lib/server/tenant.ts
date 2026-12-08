@@ -3,6 +3,7 @@
 // person keeps working and can only ever reach that person's data.
 // Relative imports only: worker/index.ts bundles this file.
 import { hmacHex, timingSafeEqual } from './crypto';
+import { clearLimit, hitLimit } from './limits';
 
 export interface User {
 	id: number;
@@ -12,6 +13,8 @@ export interface User {
 	created_at: string;
 	/** Where this person's keys sit in the key-value store: '' for the first account, null for `u<id>:`. */
 	raw_prefix: string | null;
+	/** Which sign-in round this person is on: a session cookie from an earlier round no longer works. */
+	session_epoch: number;
 }
 
 /** The parts of the Worker's environment this file needs. `DB` is the directory. */
@@ -27,7 +30,7 @@ export interface BaseEnv {
 	[binding: string]: unknown;
 }
 
-const COLS = 'id, email, inbox, is_admin, created_at, raw_prefix';
+const COLS = 'id, email, inbox, is_admin, created_at, raw_prefix, session_epoch';
 export const cleanEmail = (s: string) => s.trim().toLowerCase();
 const EMAIL = /^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 export const validEmail = (s: string) => s.length <= 120 && EMAIL.test(s);
@@ -144,6 +147,11 @@ const MAX_TRIES = 5;
 const MAX_SENDS = 4;
 const SEND_WINDOW_MS = 15 * 60_000;
 const RESEND_GAP_MS = 30_000;
+// Five tries a code and four codes a quarter hour would still allow 1,920 guesses a day at
+// one address. This caps tries for an address across every code sent to it, at 360 a day.
+// An hour, not a day, and cleared by the right code: anyone can run it up for someone else.
+const TRIES_PER_HOUR = 15;
+const HOUR_S = 3600;
 
 export type SendMail = (mail: { to: string; subject: string; text: string }) => Promise<void>;
 
@@ -188,13 +196,16 @@ async function issue(env: BaseEnv, secret: string, email: string, purpose: strin
 /** True once for the right code, within its time and number of tries. */
 async function redeem(env: BaseEnv, secret: string, email: string, purpose: string, rawCode: string, now: Date): Promise<boolean> {
 	const code = rawCode.replace(/\D/g, '');
-	const row = await env.DB.prepare('SELECT code_hash, expires_at, tries FROM login_codes WHERE email = ?').bind(email).first<{ code_hash: string; expires_at: string; tries: number }>();
-	if (!row || row.tries >= MAX_TRIES || Date.parse(row.expires_at) < now.getTime()) return false;
-	if (code.length !== 6 || !timingSafeEqual(row.code_hash, await hmacHex(secret, `${purpose}.${email}.${code}`))) {
-		await env.DB.prepare('UPDATE login_codes SET tries = tries + 1 WHERE email = ?').bind(email).run();
-		return false;
-	}
+	const row = await env.DB.prepare('SELECT expires_at FROM login_codes WHERE email = ?').bind(email).first<{ expires_at: string }>();
+	if (!row || Date.parse(row.expires_at) < now.getTime()) return false;
+	// Every try is counted before the code is looked at, so tries sent together cannot all get through.
+	const mine = await env.DB.prepare('UPDATE login_codes SET tries = tries + 1 WHERE email = ? AND tries < ? RETURNING code_hash').bind(email, MAX_TRIES).first<{ code_hash: string }>();
+	if (!mine) return false;
+	const triesKey = `code:${email}`;
+	if ((await hitLimit(env.DB, triesKey, HOUR_S, now)) > TRIES_PER_HOUR) return false;
+	if (code.length !== 6 || !timingSafeEqual(mine.code_hash, await hmacHex(secret, `${purpose}.${email}.${code}`))) return false;
 	await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
+	await clearLimit(env.DB, triesKey);
 	return true;
 }
 
@@ -251,6 +262,14 @@ export async function confirmEmailChange(env: BaseEnv, secret: string, user: Use
 	// If someone took the address in the meantime, nothing changes.
 	const r = await env.DB.prepare('UPDATE users SET email = ?1 WHERE id = ?2 AND NOT EXISTS (SELECT 1 FROM users WHERE email = ?1)').bind(email, user.id).run();
 	return (r.meta.changes ?? 0) > 0;
+}
+
+// ---- Signing out everywhere ----
+
+/** Starts a new sign-in round for a person: every session cookie they have, on any device, stops working. Returns the new round. */
+export async function signOutEverywhere(db: D1Database, userId: number): Promise<number> {
+	const row = await db.prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ? RETURNING session_epoch').bind(userId).first<{ session_epoch: number }>();
+	return row?.session_epoch ?? 0;
 }
 
 // ---- Removing a person ----

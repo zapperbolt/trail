@@ -8,6 +8,7 @@ import app from '../.svelte-kit/cloudflare/_worker.js';
 import { EmailMessage } from 'cloudflare:email';
 import { withDatabase } from '../src/lib/server/database';
 import { runDigest } from '../src/lib/server/digest';
+import { purgeLimits } from '../src/lib/server/limits';
 import { handleEmail, type InboundEnv } from '../src/lib/server/email-inbound';
 import { dueThisHour, runForEach } from '../src/lib/server/nightly';
 import { runScheduled, type MaintenanceEnv } from '../src/lib/server/maintenance';
@@ -54,6 +55,7 @@ function mailer(env: MailEnv): ((mail: Mail) => Promise<void>) | undefined {
 async function nightly(env: MailEnv, now = new Date()): Promise<void> {
 	const base = env as unknown as BaseEnv;
 	await ensureOwner(base);
+	await purgeLimits(env.DB, now).catch((err) => console.error('[limits] purge failed', { kind: err instanceof Error ? err.name : typeof err }));
 	const users = await listUsers(env.DB);
 	const send = mailer(env);
 	const domain = (env.INBOX_ADDRESS ?? '').split('@')[1];

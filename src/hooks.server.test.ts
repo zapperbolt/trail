@@ -79,6 +79,14 @@ describe('handle, when the database fails', () => {
 		errors.mockRestore();
 	});
 
+	it('a session from before "sign out everywhere" is signed out', async () => {
+		const user = { id: 9104, email: 'a@x.test', inbox: 'i@x.test', is_admin: 0, created_at: '', raw_prefix: null, session_epoch: 1 };
+		const db = { prepare: () => ({ bind: () => ({ first: async () => user }) }) };
+		const { res, resolved } = await request({ DB: db, DB_FOR: () => db, SESSION_SECRET: 's' }, 9104);
+		expect(resolved).toBe(false);
+		expect(res).toMatchObject({ status: 303, location: '/login' });
+	});
+
 	it('an account that is gone still signs out', async () => {
 		const db = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
 		const { res, resolved } = await request({ DB: db, DB_FOR: () => db, SESSION_SECRET: 's' }, 9103);

@@ -624,4 +624,7 @@
 <form method="POST" action="/logout" use:enhance>
 	<button class="btn-ghost w-full gap-2"><Icon name="lock" size={18} /> Sign out</button>
 </form>
+<form method="POST" action="?/signOutEverywhere" use:enhance>
+	<button class="btn-ghost w-full gap-2 text-sm text-muted">Sign out on every device</button>
+</form>
 </div>

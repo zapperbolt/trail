@@ -5,6 +5,8 @@
 // every phone and laptop authenticator offers.
 
 import { b64url } from '../b64url';
+import { hmacHex, timingSafeEqual } from './crypto';
+import { claimOnce } from './limits';
 
 export { b64url };
 
@@ -16,20 +18,40 @@ export interface StoredPasskey {
 
 const CHALLENGE_TTL = 300;
 
-/** A fresh one-time challenge, remembered for five minutes. */
-export async function newChallenge(kv: KVNamespace): Promise<string> {
-	const challenge = b64url.encode(crypto.getRandomValues(new Uint8Array(32)));
-	await kv.put(`webauthn:${challenge}`, '1', { expirationTtl: CHALLENGE_TTL });
-	return challenge;
+const hex = (bytes: Uint8Array) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** The first 16 bytes of the signature over a challenge's random part and expiry, as hex. */
+const challengeMac = async (secret: string, body: Uint8Array) => (await hmacHex(secret, `webauthn.${hex(body)}`)).slice(0, 32);
+
+/**
+ * A fresh challenge, good for five minutes. Nothing is stored to make one: it is
+ * 16 random bytes, when it runs out, and a signature over both, so asking for
+ * challenges costs the app nothing.
+ */
+export async function newChallenge(secret: string, now = new Date()): Promise<string> {
+	const out = new Uint8Array(36);
+	crypto.getRandomValues(out.subarray(0, 16));
+	new DataView(out.buffer).setUint32(16, Math.floor(now.getTime() / 1000) + CHALLENGE_TTL);
+	const mac = await challengeMac(secret, out.subarray(0, 20));
+	for (let i = 0; i < 16; i++) out[20 + i] = parseInt(mac.slice(i * 2, i * 2 + 2), 16);
+	return b64url.encode(out);
 }
 
-/** True once for a challenge this app issued; it cannot be used again. */
-export async function useChallenge(kv: KVNamespace, challenge: string): Promise<boolean> {
-	if (!/^[\w-]{20,100}$/.test(challenge)) return false;
-	const key = `webauthn:${challenge}`;
-	if (!(await kv.get(key))) return false;
-	await kv.delete(key);
-	return true;
+/** True once for a challenge this app issued and that has not run out; it cannot be used again. `db` is the directory. */
+export async function useChallenge(db: D1Database, secret: string, challenge: string, now = new Date()): Promise<boolean> {
+	if (!secret || !/^[\w-]{20,100}$/.test(challenge)) return false;
+	let bytes: Uint8Array;
+	try {
+		bytes = b64url.decode(challenge);
+	} catch {
+		return false;
+	}
+	if (bytes.length !== 36) return false;
+	const body = bytes.subarray(0, 20);
+	if (!timingSafeEqual(await challengeMac(secret, body), hex(bytes.subarray(20)))) return false;
+	const left = new DataView(bytes.buffer, bytes.byteOffset + 16, 4).getUint32(0) - Math.floor(now.getTime() / 1000);
+	if (left <= 0) return false;
+	// Remembered only from here, once it has proved to be ours, and only until it would have run out anyway.
+	return claimOnce(db, `webauthn:${hex(body.subarray(0, 16))}`, left, now);
 }
 
 interface ClientData {

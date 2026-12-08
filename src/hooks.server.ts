@@ -17,6 +17,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	let user: Awaited<ReturnType<typeof userById>> = null;
 	try {
 		user = session && env ? await userById(env.DB, session.userId) : null;
+		// A cookie from before "sign out everywhere" belongs to an earlier round.
+		if (user && session!.epoch !== (user.session_epoch ?? 0)) user = null;
 	} catch (err) {
 		// The kind only: messages can carry hosts or values.
 		console.error('[db] unavailable', { kind: err instanceof Error ? err.name : typeof err });
@@ -36,7 +38,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	if (user && env) {
 		// Renew about weekly, so someone who keeps using the app is never signed out.
 		const age = SESSION_DAYS * 86_400 - (session!.exp - Date.now() / 1000);
-		if (age > 7 * 86_400) await startSession(event.cookies, env.SESSION_SECRET, user.id);
+		if (age > 7 * 86_400) await startSession(event.cookies, env.SESSION_SECRET, user.id, user.session_epoch ?? 0);
 	}
 
 	// Months start on this person's own pay day, for everything this request works out.
