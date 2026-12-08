@@ -26,3 +26,7 @@ vite.config.ts.timestamp-*
 .dev.vars
 .wrangler
 
+
+# Research write-ups kept on disk only
+/reports
+/research_notes
