@@ -62,7 +62,10 @@ export const actions: Actions = {
 	hide: async ({ request, platform }) => {
 		const f = await request.formData();
 		const name = String(f.get('name') ?? '').slice(0, 120);
-		const key = merchantKey(name);
+		// The key of the one shown. Two spellings taken as one are kept under the shorter name,
+		// which the name shown may not give. Anything that is not a shop name falls back to the name.
+		const sent = String(f.get('key') ?? '');
+		const key = sent && merchantKey(sent) === sent ? sent : merchantKey(name);
 		if (key) await hideRecurring(platform!.env.DB, key, name);
 		return { ok: true };
 	},

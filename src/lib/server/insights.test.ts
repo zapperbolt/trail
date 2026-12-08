@@ -97,6 +97,14 @@ describe('detectRecurring', () => {
 		const [r] = detectRecurring(monthly('SP Services', [8100, 9300, 7600, 8800, 9400]), NOW);
 		expect(r).toMatchObject({ cadence: 'monthly', hike: null });
 	});
+	it('does not take payments to a person as a subscription when the last one is far off the others', () => {
+		const at = (iso: string, amount: number, id: number): Charge => ({ id, counterparty: 'VISXXX BALASXXXXXXXXXX', amount_minor: amount, occurred_at: iso });
+		const paid = [at('2026-10-09T04:00:00.000Z', 2630, 1), at('2026-11-11T16:08:00.000Z', 3400, 2), at('2026-12-06T08:48:00.000Z', 70588, 3)];
+		expect(detectRecurring(paid, new Date('2026-12-08T07:00:00Z'))).toEqual([]);
+		// An odd one earlier in the series still lets a steady one through.
+		const [r] = detectRecurring(monthly('Netflix', [1598, 9900, 1598, 1598, 1598]), NOW);
+		expect(r).toMatchObject({ amount: 1598 });
+	});
 	it('ignores a series that has stopped', () => {
 		expect(detectRecurring(monthly('Gym', [8000, 8000, 8000], 1), NOW)).toEqual([]);
 	});
@@ -318,5 +326,33 @@ describe('charges filed under Subscriptions', () => {
 		expect(yearly).toMatchObject([{ cadence: 'yearly', amount: 2400, monthly: 200, count: 2, next: '2027-11-01T04:00:00.000Z' }]);
 		const detected = [{ key: 'domain co', name: 'DOMAIN CO', cadence: 'monthly' as const, amount: 1, monthly: 1, count: 3, last: '', next: '', lastId: 9, hike: null }];
 		expect(withMarked(detected, [{ id: 1, counterparty: 'DOMAIN CO', amount_minor: 2000, occurred_at: '2026-11-01T04:00:00.000Z', marked: 1 }], now)).toEqual(detected);
+	});
+	it('takes two spellings of one shop as one subscription', async () => {
+		const { withMarked } = await import('./insights');
+		const now = new Date('2026-12-08T07:00:00Z');
+		// A statement line, then the bank alert for the next charge, worded differently.
+		const out = withMarked(
+			[],
+			[
+				{ id: 1, counterparty: 'GOOGLE G1AB002M', amount_minor: 279, occurred_at: '2026-10-08T04:00:00.000Z', marked: 1 },
+				{ id: 2, counterparty: 'Google GOOGLE*ONE 14M', amount_minor: 279, occurred_at: '2026-12-07T16:27:00.000Z', marked: 1 }
+			],
+			now
+		);
+		expect(out).toHaveLength(1);
+		expect(out[0]).toMatchObject({ amount: 279, count: 2, lastId: 2, name: 'Google GOOGLE*ONE 14M' });
+		// One already found by its rhythm takes in the other spelling too.
+		const detected = [{ key: 'google', name: 'GOOGLE', cadence: 'monthly' as const, amount: 279, monthly: 279, count: 3, last: '', next: '', lastId: 9, hike: null }];
+		expect(withMarked(detected, [{ id: 2, counterparty: 'Google GOOGLE*ONE 14M', amount_minor: 279, occurred_at: '2026-12-07T16:27:00.000Z', marked: 1 }], now)).toEqual(detected);
+		// A word that only begins the same is another shop.
+		const two = withMarked(
+			[],
+			[
+				{ id: 1, counterparty: 'APPLE', amount_minor: 100, occurred_at: '2026-12-01T04:00:00.000Z', marked: 1 },
+				{ id: 2, counterparty: 'APPLEBEES', amount_minor: 200, occurred_at: '2026-12-02T04:00:00.000Z', marked: 1 }
+			],
+			now
+		);
+		expect(two).toHaveLength(2);
 	});
 });

@@ -100,8 +100,9 @@ function median(xs: number[]): number {
 
 /**
  * Finds charges that repeat on a steady rhythm for a steady amount: same
- * merchant, evenly spaced, and most amounts within 25% of the usual one.
- * A series that has stopped (no charge for 1.5 cycles) is left out.
+ * merchant, evenly spaced, and most amounts within 25% of the usual one,
+ * the latest among them. A series that has stopped (no charge for 1.5 cycles)
+ * is left out.
  */
 export function detectRecurring(charges: Charge[], now = new Date()): Recurring[] {
 	const groups = new Map<string, Charge[]>();
@@ -133,6 +134,10 @@ export function detectRecurring(charges: Charge[], now = new Date()): Recurring[
 		if (steadyAmounts / amounts.length < 0.6) continue;
 
 		const latest = list[list.length - 1];
+		// The latest charge is the one shown and expected again, so it must be one of the steady ones:
+		// S$26, S$34, then S$705 to the same person is not a subscription of S$705. A rise of up to a
+		// quarter still shows, as a price rise.
+		if (Math.abs(latest.amount_minor - usual) > usual * 0.25) continue;
 		const sinceLast = (now.getTime() - Date.parse(latest.occurred_at)) / DAY;
 		if (sinceLast > fit.days * 1.5) continue;
 
@@ -191,10 +196,15 @@ export function nextOccurrence(anchor: string, cadence: Cadence, today: string):
 	return at(n).toISOString().slice(0, 10);
 }
 
+/** One shop name standing for another: the same, or one is the other plus more words ("google" and "google google one"). */
+const sameShop = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
+
 /**
  * Adds charges the owner filed under a "Subscriptions" category, even when
  * there are too few of them for a rhythm to show. One charge is taken as
- * monthly; with more, the usual gap between them decides.
+ * monthly; with more, the usual gap between them decides. Two spellings of one
+ * shop (a statement's "GOOGLE G1SK002M", an alert's "Google GOOGLE*ONE") count
+ * as one, under the shorter name.
  */
 export function withMarked(
 	detected: Recurring[],
@@ -204,14 +214,18 @@ export function withMarked(
 	const today = new Date(now.getTime() + SGT).toISOString().slice(0, 10);
 	const groups = new Map<string, typeof charges>();
 	for (const c of charges) {
-		const key = c.marked ? merchantKey(c.counterparty) : '';
-		if (!key) continue;
-		groups.set(key, [...(groups.get(key) ?? []), c]);
+		const name = c.marked ? merchantKey(c.counterparty) : '';
+		if (!name) continue;
+		const known = [...groups.keys()].find((k) => sameShop(k, name));
+		// The group is kept under the shorter of the two names.
+		const key = known === undefined ? name : known.length <= name.length ? known : name;
+		const list = known === undefined ? [] : groups.get(known)!;
+		if (known !== undefined && known !== key) groups.delete(known);
+		groups.set(key, [...list, c]);
 	}
-	const have = new Set(detected.map((d) => d.key));
 	const extra: Recurring[] = [];
 	for (const [key, list] of groups) {
-		if (have.has(key)) continue;
+		if (detected.some((d) => sameShop(d.key, key))) continue;
 		const sorted = [...list].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at));
 		const last = sorted[sorted.length - 1];
 		const gaps = sorted.slice(1).map((c, i) => (Date.parse(c.occurred_at) - Date.parse(sorted[i].occurred_at)) / DAY);
@@ -263,8 +277,7 @@ export function withManual(
 	});
 	// "Netflix" added by hand stands in for a detected "NETFLIX.COM SINGAPORE".
 	const names = manual.map((m) => merchantKey(m.name)).filter(Boolean);
-	const same = (a: string, b: string) => a === b || a.startsWith(`${b} `) || b.startsWith(`${a} `);
-	return [...own, ...detected.filter((d) => !names.some((n) => same(d.key, n)))];
+	return [...own, ...detected.filter((d) => !names.some((n) => sameShop(d.key, n)))];
 }
 
 /**

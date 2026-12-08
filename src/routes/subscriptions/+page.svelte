@@ -62,6 +62,7 @@
 						{:else}
 							<form method="POST" action="?/hide" use:enhance>
 								<input type="hidden" name="name" value={r.name} />
+								<input type="hidden" name="key" value={r.key} />
 								<button class="rounded p-1 text-muted hover:bg-well" aria-label="Not a subscription: hide {r.name}" title="Not a subscription"><Icon name="x" size={16} /></button>
 							</form>
 						{/if}
