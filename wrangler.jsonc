@@ -46,7 +46,7 @@
 	// site's address and where Trail sends email from.
 	"vars": {
 		// How many accounts and invites there can be at once.
-		"MAX_USERS": "100"
+		"MAX_USERS": "500"
 	},
 	// Never persist logs that could contain bank data.
 	"observability": {

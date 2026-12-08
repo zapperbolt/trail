@@ -8,7 +8,7 @@ reads it into a transaction: spent or received, amount, merchant or payer, accou
 Anything uncertain lands in a "To check" list.
 
 It runs on Cloudflare Workers and installs to a phone's home screen. On a computer it opens as a
-full-width app with a sidebar; on a phone it is a tab-bar app. Up to `MAX_USERS` people (100) can
+full-width app with a sidebar; on a phone it is a tab-bar app. Up to `MAX_USERS` people (500) can
 use one deployment, sharing one database in which each person sees only their own rows.
 
 Built with SvelteKit 2 (Svelte 5), Tailwind 4, Neon Postgres, Cloudflare KV, Workers AI and Email
@@ -188,7 +188,7 @@ reads `wrangler.adapter.jsonc`). `wrangler deploy` uses `wrangler.jsonc`, whose 
 | Email Routing | `trail.gripe`, with a catch-all rule sending mail to this Worker so every person's address is delivered |
 | Sending email | The `MAIL` send binding. On the free plan it only reaches addresses verified under Email Routing |
 | Secrets | `SESSION_SECRET`, `PASSCODE`, `OWNER_EMAIL`, `INBOX_ADDRESS`, `DATABASE_URL` (set each with `npx wrangler secret put <NAME>`) |
-| Vars | `MAX_USERS` in `wrangler.jsonc` (`"100"`): how many people and open invites there can be |
+| Vars | `MAX_USERS` in `wrangler.jsonc` (`"500"`): how many people and open invites there can be |
 
 ### People and places
 
