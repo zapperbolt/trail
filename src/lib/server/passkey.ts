@@ -60,11 +60,15 @@ interface ClientData {
 	origin: string;
 }
 
-/** Reads what the browser signed over. Null when it is not for this site and purpose. */
-export function readClientData(clientDataJSON: string, type: 'webauthn.create' | 'webauthn.get', origin: string): ClientData | null {
+/**
+ * Reads what the browser signed over. Null when it is not for this site and purpose. `origin` is
+ * the one origin allowed, or a list of them (the website and the Android app, for the phone).
+ */
+export function readClientData(clientDataJSON: string, type: 'webauthn.create' | 'webauthn.get', origin: string | readonly string[]): ClientData | null {
+	const allowed = typeof origin === 'string' ? [origin] : origin;
 	try {
 		const d = JSON.parse(new TextDecoder().decode(b64url.decode(clientDataJSON))) as ClientData;
-		return d.type === type && d.origin === origin && typeof d.challenge === 'string' ? d : null;
+		return d.type === type && allowed.includes(d.origin) && typeof d.challenge === 'string' ? d : null;
 	} catch {
 		return null;
 	}
@@ -139,4 +143,72 @@ export async function listPasskeys(db: D1Database, userId: number) {
 	return (
 		await db.prepare('SELECT id, name, created_at FROM passkeys WHERE user_id = ? ORDER BY created_at').bind(userId).all<{ id: string; name: string; created_at: string }>()
 	).results;
+}
+
+/**
+ * Where the phone app's passkeys may come from. iOS signs with the site's own origin. Android
+ * signs with "android:apk-key-hash:" and the SHA-256 of the key the app is signed with, so
+ * that is allowed only for the fingerprints set in ANDROID_CERT_SHA256 (hex, as the Play
+ * Console and keytool print it; several are comma-separated). Nothing set, no Android origin.
+ */
+export function appOrigins(siteOrigin: string, androidCertSha256: string | undefined): string[] {
+	const out = [siteOrigin];
+	for (const one of (androidCertSha256 ?? '').split(',')) {
+		const hex = one.replace(/[:\s]/g, '');
+		if (!/^[0-9a-f]{64}$/i.test(hex)) continue;
+		const bytes = new Uint8Array(32);
+		for (let i = 0; i < 32; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+		out.push(`android:apk-key-hash:${b64url.encode(bytes)}`);
+	}
+	return out;
+}
+
+const MAX_KEYS = 10;
+
+/**
+ * Adds a passkey for a person who is signed in, which is what vouches for it. Returns null when
+ * added, or what to tell them. `control` is the directory. The same steps for the website and
+ * the phone; only the origins allowed differ.
+ */
+export async function addPasskey(control: D1Database, secret: string, userId: number, body: Record<string, unknown> | null, origins: readonly string[]): Promise<string | null> {
+	const text = (k: string) => (typeof body?.[k] === 'string' ? (body[k] as string) : '');
+	const client = readClientData(text('clientDataJSON'), 'webauthn.create', origins);
+	if (!client || !(await useChallenge(control, secret, client.challenge))) return 'That took too long. Try again.';
+	if (body?.alg !== -7 || !(await validPublicKey(text('publicKey')))) return 'This device offers a kind of passkey Trail cannot use.';
+	const id = text('id');
+	if (!/^[\w-]{10,400}$/.test(id)) return 'Bad passkey.';
+	const count = await control.prepare('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?').bind(userId).first<{ n: number }>();
+	if ((count?.n ?? 0) >= MAX_KEYS) return 'Remove a passkey before adding another.';
+	// DO NOTHING: an id that is already someone's can never be taken over.
+	await control
+		.prepare('INSERT INTO passkeys (id, public_key, counter, name, user_id) VALUES (?, ?, 0, ?, ?) ON CONFLICT DO NOTHING')
+		.bind(id, text('publicKey'), text('name').trim().slice(0, 40) || 'This device', userId)
+		.run();
+	return null;
+}
+
+/**
+ * Checks a passkey sign-in and moves its counter on. Returns whose it is, or null. `db` is the
+ * directory. Failures are counted by the caller, which knows the address.
+ */
+export async function passkeySignIn(
+	db: D1Database,
+	secret: string,
+	body: Record<string, unknown> | null,
+	origins: readonly string[],
+	rpId: string
+): Promise<{ user_id: number; session_epoch: number } | null> {
+	const text = (k: string) => (typeof body?.[k] === 'string' ? (body[k] as string) : '');
+	const key = await db
+		.prepare('SELECT p.id, p.public_key, p.counter, p.user_id, u.session_epoch FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = ?')
+		.bind(text('id'))
+		.first<StoredPasskey & { user_id: number; session_epoch: number }>();
+	const client = readClientData(text('clientDataJSON'), 'webauthn.get', origins);
+	const counter =
+		key && client && (await useChallenge(db, secret, client.challenge))
+			? await verifyAssertion(key, { clientDataJSON: text('clientDataJSON'), authenticatorData: text('authenticatorData'), signature: text('signature') }, rpId)
+			: null;
+	if (!key || counter === null) return null;
+	await db.prepare('UPDATE passkeys SET counter = ? WHERE id = ?').bind(counter, key.id).run();
+	return { user_id: key.user_id, session_epoch: key.session_epoch };
 }

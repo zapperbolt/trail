@@ -24,6 +24,11 @@ declare global {
 				INBOX_ADDRESS: string;
 				OWNER_EMAIL?: string;
 				SESSION_SECRET: string;
+				/** The iOS app allowed to use this site's passkeys, as "TEAMID.bundle.id". */
+				APPLE_APP_ID?: string;
+				/** The Android app's package name, and the SHA-256 of the key it is signed with (hex). */
+				ANDROID_PACKAGE?: string;
+				ANDROID_CERT_SHA256?: string;
 				PASSCODE: string;
 				/** Sends an email from the app's own domain. Added by worker/index.ts. */
 				SEND_MAIL?: (mail: { to: string; subject: string; text: string }) => Promise<void>;
