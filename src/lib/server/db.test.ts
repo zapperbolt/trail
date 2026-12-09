@@ -684,6 +684,16 @@ describe('emails that go wrong after they are stored', () => {
 		expect((await t.ingest({ id: 'd3', amount: '12.60', to: 'KOPITIAM BEDOK' })).needs_review).toBe(0);
 	});
 
+	it('keeps the first copy counted when it is read again after its copy arrived', async () => {
+		const t = await setup();
+		const first = await t.ingest({ id: 'r1', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		const copy = await t.ingest({ id: 'r2', amount: '12.50', to: 'KOPITIAM BEDOK' });
+		await ingestEmail(t, { gmailId: 'r1', raw: email({ id: 'r1', amount: '12.50', to: 'KOPITIAM BEDOK' }), reparse: true });
+		// Only the later copy is the duplicate; the first stays in totals.
+		expect(await getRow(t.DB, first.id)).toMatchObject({ possible_dup_of: null, needs_review: 0 });
+		expect(await getRow(t.DB, copy.id)).toMatchObject({ possible_dup_of: first.id });
+	});
+
 	it('shows an alert whose only amount cannot be read, instead of dropping it', async () => {
 		const t = await setup();
 		const out = await ingestEmail(t, { gmailId: 'u9', raw: email({ id: 'u9', amount: '9.999', to: 'KOPITIAM BEDOK' }) });

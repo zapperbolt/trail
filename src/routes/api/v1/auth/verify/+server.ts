@@ -1,5 +1,5 @@
 import { answer, readFields, refuse } from '$lib/server/api';
-import { clearFailures, createSession, isLockedOut, recordFailure } from '$lib/server/session';
+import { clearFailures, createSession, isLockedOut, recordFailure, placeOf } from '$lib/server/session';
 import { checkCode } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
@@ -11,7 +11,7 @@ import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ request, platform, getClientAddress }) => {
 	const env = platform?.env;
 	if (!env?.SESSION_SECRET) return refuse(503, 'App is not configured yet.');
-	const ip = getClientAddress();
+	const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 	if (await isLockedOut(env.DB, ip)) return refuse(429, 'Too many attempts. Try again in 15 minutes.');
 	const { email, code } = await readFields(request, 'email', 'code');
 	const user = await checkCode(env, env.SESSION_SECRET, email, code);

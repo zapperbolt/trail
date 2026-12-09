@@ -1,5 +1,5 @@
 import { answer, readFields, refuse } from '$lib/server/api';
-import { codeAskAllowed, isLockedOut } from '$lib/server/session';
+import { codeAskAllowed, isLockedOut, placeOf } from '$lib/server/session';
 import { cleanEmail, requestCode, validEmail } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
@@ -7,7 +7,7 @@ import type { RequestHandler } from './$types';
 export const POST: RequestHandler = async ({ request, platform, getClientAddress }) => {
 	const env = platform?.env;
 	if (!env?.SESSION_SECRET) return refuse(503, 'App is not configured yet.');
-	const ip = getClientAddress();
+	const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 	if ((await isLockedOut(env.DB, ip)) || !(await codeAskAllowed(env.DB, ip))) return refuse(429, 'Too many attempts. Try again in 15 minutes.');
 	const email = cleanEmail((await readFields(request, 'email')).email);
 	if (!validEmail(email)) return refuse(400, 'Enter your email address.');

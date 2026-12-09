@@ -54,6 +54,10 @@ async function writeBackup(env: MaintenanceEnv, now = new Date()): Promise<strin
 	const key = `backup:${now.toISOString().slice(0, 10)}`;
 	if (env.BACKUPS) {
 		await env.BACKUPS.put(`${key.replace(':', '/')}.json`, body, { httpMetadata: { contentType: 'application/json' } });
+		// Dated names sort oldest first. A year of Mondays fits in one page.
+		const old = (await env.BACKUPS.list({ prefix: 'backup/' })).objects.map((o) => o.key).sort();
+		const drop = old.slice(0, Math.max(0, old.length - KEEP_BACKUPS));
+		if (drop.length) await env.BACKUPS.delete(drop);
 	} else {
 		await env.RAW.put(key, body);
 		const old = (await env.RAW.list({ prefix: 'backup:' })).keys.map((k) => k.name).sort();
@@ -159,7 +163,7 @@ export async function runScheduled(env: MaintenanceEnv, now = new Date()): Promi
 	console.log('[cron] built-in categories', { filled });
 	const cardPayments = await markCardPayments(env.DB);
 	console.log('[cron] card bill payments', { cardPayments });
-	// Monday in Singapore. Each person's turn is at a different hour of the morning.
+	// Monday in Singapore. Each person's turn is at a different time of day.
 	if (new Date(now.getTime() + 8 * 3_600_000).getUTCDay() === 1) {
 		await writeBackup(env, now);
 		console.log('[cron] backup written');
@@ -167,7 +171,7 @@ export async function runScheduled(env: MaintenanceEnv, now = new Date()): Promi
 }
 
 /**
- * One step of delete-all. Removes stored email bodies and backups from KV a
+ * One step of delete-all. Removes stored email bodies and backups (KV and R2) a
  * few at a time; once none are left, clears the database (categories, colours
  * and appearance are kept). Call until `done`.
  */
@@ -176,6 +180,13 @@ export async function wipeStep(env: MaintenanceEnv): Promise<{ done: boolean }> 
 		const page = await env.RAW.list({ prefix, limit: STEP });
 		for (const k of page.keys) await env.RAW.delete(k.name);
 		if (page.keys.length > 0) return { done: false };
+	}
+	if (env.BACKUPS) {
+		const page = await env.BACKUPS.list({ prefix: 'backup/', limit: STEP });
+		if (page.objects.length > 0) {
+			await env.BACKUPS.delete(page.objects.map((o) => o.key));
+			return { done: false };
+		}
 	}
 	await env.DB.batch([
 		env.DB.prepare('DELETE FROM splits'),

@@ -104,9 +104,10 @@ Phone or computer ──sign in──▶ Home · Activity · Calendar · Insight
 - **Settings:** light, dark or system appearance, colour themes, hide amounts, a full JSON backup,
   and delete all data.
 
-**Housekeeping.** A cron runs every hour. Each person gets one hour, from 03:00 Singapore time:
-person `id` runs `(id - 1) % 24` hours after it, so the host keeps 03:00. It deletes raw email bodies 90 days after a transaction
-is confirmed, sends the emails they switched on, and on Sundays writes a backup of the ledger
+**Housekeeping.** A cron runs every 5 minutes. Each person gets one 5-minute slot a day, from 03:00 Singapore time:
+person `id` runs `(id - 1) % 288` slots after it, so the host keeps 03:00 and a run serves at most 2 of 500 people
+(every database call counts against the Worker's limit on calls per run). It deletes raw email bodies 90 days after a transaction
+is confirmed, sends the emails they switched on, and on Mondays writes a backup of the ledger
 without raw emails. Backups go to KV, keeping the last 8, until an R2 bucket is bound: see the
 comment in `wrangler.jsonc`.
 

@@ -1,6 +1,6 @@
 import { answer, refuse } from '$lib/server/api';
 import { appOrigins, newChallenge, passkeySignIn } from '$lib/server/passkey';
-import { clearFailures, createSession, isLockedOut, recordFailure } from '$lib/server/session';
+import { clearFailures, createSession, isLockedOut, recordFailure, placeOf } from '$lib/server/session';
 import { ensureSeeded } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
@@ -20,7 +20,7 @@ export const GET: RequestHandler = async ({ platform, url }) => {
 export const POST: RequestHandler = async ({ request, platform, url, getClientAddress }) => {
 	const env = platform!.env;
 	if (!env.SESSION_SECRET) return refuse(503, 'App is not configured yet.');
-	const ip = getClientAddress();
+	const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 	if (await isLockedOut(env.DB, ip)) return refuse(429, 'Too many attempts. Try again in 15 minutes.');
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	const key = await passkeySignIn(env.DB, env.SESSION_SECRET, body, appOrigins(url.origin, env.ANDROID_CERT_SHA256), url.hostname);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handleEmail } from './email-inbound';
 import { createManual, getSetting, listCategories, searchLedger, setSetting } from './ledger';
-import { eraseStep, wipeStep } from './maintenance';
+import { eraseStep, runScheduled, wipeStep } from './maintenance';
 import { closeTestDbs, pgTestDb } from './pgtest';
 import { checkCode, confirmEmailChange, controlEnv, ensureOwner, removeUser, requestEmailChange, invite, listInvites, listUsers, maxUsers, requestCode, tenantEnv, userByEmail, type BaseEnv } from './tenant';
 import { testKv } from './testdb';
@@ -81,6 +81,16 @@ describe('accounts', () => {
 		expect(keys.length).toBeGreaterThan(0);
 		expect(keys.join(' ')).not.toMatch(/example\.test/);
 	});
+	it('counts a place by a keyed hash of its network: one IPv4 address, or one IPv6 /64', async () => {
+		const { placeOf } = await import('./session');
+		const v6 = await placeOf(SECRET, '2001:db8:aa:bb::1');
+		expect(await placeOf(SECRET, '2001:0DB8:00aa:00bb:ffff:1:2:3')).toBe(v6);
+		expect(await placeOf(SECRET, '2001:db8:aa:bc::1')).not.toBe(v6);
+		expect(await placeOf(SECRET, '203.0.113.9')).toBe(await placeOf(SECRET, '::ffff:203.0.113.9'));
+		expect(await placeOf(SECRET, '203.0.113.9')).not.toBe(await placeOf(SECRET, '203.0.113.10'));
+		expect(v6).not.toMatch(/2001|db8/);
+		expect(await placeOf(SECRET, '203.0.113.9')).not.toMatch(/203/);
+	});
 	it('lets one place ask for ten codes in a quarter hour, and no more', async () => {
 		const { env } = await world();
 		const { codeAskAllowed } = await import('./session');
@@ -116,6 +126,25 @@ describe('accounts', () => {
 		const later = new Date(at.getTime() + 61 * 60_000);
 		await requestCode(env, SECRET, email, send, later);
 		expect(await checkCode(env, SECRET, email, codeFor(email), later)).toMatchObject({ email });
+	});
+	it('stops guessing an address for a day after forty tries, however they are spread over the hours', async () => {
+		const { env, send, codeFor } = await world();
+		const email = 'owner@example.test';
+		let at = new Date('2026-11-20T00:00:00Z');
+		// Eight rounds of five wrong guesses, each a fresh code over an hour after the last: never over the hourly cap.
+		for (let round = 0; round < 8; round++) {
+			at = new Date(at.getTime() + 61 * 60_000);
+			await requestCode(env, SECRET, email, send, at);
+			for (let i = 0; i < 5; i++) expect(await checkCode(env, SECRET, email, '111111', at)).toBeNull();
+		}
+		// The forty-first try, with the right code, is refused until the day is over.
+		at = new Date(at.getTime() + 61 * 60_000);
+		await requestCode(env, SECRET, email, send, at);
+		expect(await checkCode(env, SECRET, email, codeFor(email), at)).toBeNull();
+		// The day counts from the first wrong try, an hour in.
+		const tomorrow = new Date(Date.parse('2026-11-20T00:00:00Z') + 27 * 3_600_000);
+		await requestCode(env, SECRET, email, send, tomorrow);
+		expect(await checkCode(env, SECRET, email, codeFor(email), tomorrow)).toMatchObject({ email });
 	});
 	it('the right code clears the count of tries, so someone else\'s wrong guesses do not add up against it', async () => {
 		const { env, send, codeFor } = await world();
@@ -371,5 +400,40 @@ describe('leaving and changing address', () => {
 		expect(await listUsers(env.DB)).toHaveLength(1);
 		// The place is free again for someone new.
 		expect(await join('b@example.test')).toMatchObject({ email: 'b@example.test' });
+	});
+	it('keeps each person their own backups in R2, the last eight, and deletes them with their data', async () => {
+		const files = new Map<string, string>();
+		const bucket = {
+			put: async (k: string, v: string) => void files.set(k, v),
+			get: async (k: string) => (files.has(k) ? { text: async () => files.get(k)! } : null),
+			delete: async (k: string | string[]) => [k].flat().forEach((x) => files.delete(x)),
+			list: async ({ prefix = '', limit = 1000 }: { prefix?: string; limit?: number } = {}) => ({
+				objects: [...files.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit).map((key) => ({ key })),
+				truncated: false
+			})
+		} as unknown as R2Bucket;
+		const { env, join } = await world();
+		env.BACKUPS = bucket;
+		await ensureOwner(env);
+		const [owner] = await listUsers(env.DB);
+		const friend = await join('a@example.test');
+		await createManual(tenantEnv(env, owner).DB, spend);
+		// Ten Mondays, both people backing up on each.
+		for (let week = 0; week < 10; week++) {
+			const monday = new Date(Date.parse('2026-11-23T02:00:00Z') + week * 7 * 86_400_000);
+			for (const who of [owner, friend]) await runScheduled(tenantEnv(env, who), monday);
+		}
+		const keys = [...files.keys()];
+		expect(keys.filter((k) => k.startsWith('backup/'))).toHaveLength(8);
+		expect(keys.filter((k) => k.startsWith(`u${friend.id}/backup/`))).toHaveLength(8);
+		// The owner's file holds the owner's ledger, not whoever ran last.
+		expect(JSON.parse(files.get('backup/2027-01-25.json')!).tables.transactions).toHaveLength(1);
+		expect(JSON.parse(files.get(`u${friend.id}/backup/2027-01-25.json`)!).tables.transactions).toHaveLength(0);
+		// Removing the friend removes their backups and leaves the owner's.
+		const theirs = tenantEnv(env, friend);
+		let steps = 0;
+		while (!(await eraseStep(theirs)).done && steps++ < 10);
+		expect([...files.keys()].filter((k) => k.startsWith(`u${friend.id}/`))).toHaveLength(0);
+		expect([...files.keys()].filter((k) => k.startsWith('backup/'))).toHaveLength(8);
 	});
 });

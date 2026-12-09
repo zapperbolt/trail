@@ -155,10 +155,11 @@ async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, pars
 	}
 
 	// Possible duplicate: the same alert text under a different message id (sent twice, or re-forwarded).
+	// Only an earlier email counts, so reading the first copy again never marks it as a copy of its copy.
 	// Flag for review, never drop.
 	const dup = await env.DB.prepare(
 		`SELECT t.id FROM raw_emails r JOIN transactions t ON t.raw_email_id = r.id
-		 WHERE r.body_sha256 = ? AND r.id != ? LIMIT 1`
+		 WHERE r.body_sha256 = ? AND r.id < ? LIMIT 1`
 	)
 		.bind(bodySha, rawEmailId)
 		.first<{ id: number }>();

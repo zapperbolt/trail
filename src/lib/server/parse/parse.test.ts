@@ -101,6 +101,16 @@ describe('findAmountCandidates', () => {
 		expect(findAmountCandidates('paid 3.20 SGD')[0]).toMatchObject({ minor: 320, currency: 'SGD' });
 		expect(findAmountCandidates('US$9.99 charged')[0]).toMatchObject({ minor: 999, currency: 'USD' });
 	});
+	it('does not read a card number or reference in front of an amount as one', () => {
+		expect(findAmountCandidates('Card ending 1234 SGD 5.00 at KOPITIAM').map((x) => x.minor)).toEqual([500]);
+		expect(findAmountCandidates('Transaction Ref 88 SGD 5.00').map((x) => x.minor)).toEqual([500]);
+	});
+	it('reads an amount followed by a shop whose name starts with K', () => {
+		expect(findAmountCandidates('SGD 5.00 K-BOX KARAOKE').map((x) => x.minor)).toEqual([500]);
+		expect(findAmountCandidates('SGD 12.00 KOPITIAM').map((x) => x.minor)).toEqual([1200]);
+		// "5k" is still not an amount.
+		expect(findAmountCandidates('rewards up to SGD 5k')).toEqual([]);
+	});
 });
 
 describe('hints', () => {

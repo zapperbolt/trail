@@ -1,6 +1,6 @@
 import { error, json } from '@sveltejs/kit';
 import { newChallenge, passkeySignIn } from '$lib/server/passkey';
-import { clearFailures, isLockedOut, recordFailure, startSession } from '$lib/server/session';
+import { clearFailures, isLockedOut, recordFailure, startSession, placeOf } from '$lib/server/session';
 import { ensureSeeded } from '$lib/server/tenant';
 import type { RequestHandler } from './$types';
 
@@ -20,7 +20,7 @@ export const GET: RequestHandler = async ({ platform, url }) => {
 export const POST: RequestHandler = async ({ request, platform, url, cookies, getClientAddress }) => {
 	const env = platform!.env;
 	if (!env.SESSION_SECRET) throw error(503, 'App is not configured yet.');
-	const ip = getClientAddress();
+	const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 	if (await isLockedOut(env.DB, ip)) throw error(429, 'Too many attempts. Try again in 15 minutes.');
 
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;

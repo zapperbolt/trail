@@ -32,8 +32,8 @@ export default function Import() {
       if (got.canceled || !got.assets[0]) return;
       const a = got.assets[0];
       // In a browser the picker hands over the File itself; on a phone, a path to it.
-      const file = Platform.OS === 'web' && a.file ? a.file : { uri: a.uri, name: a.name, type: a.mimeType ?? 'application/pdf' };
-      const { id } = await uploadStatement(file, a.name);
+      const file = Platform.OS === 'web' && a.file ? a.file : { uri: a.uri };
+      const { id } = await uploadStatement(file);
       const { preview: p } = await getImport(id);
       setPreview(p);
       setPicked(Object.fromEntries(p.rows.map((r) => [r.i, r.status === 'new'])));

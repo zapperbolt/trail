@@ -1,6 +1,8 @@
 // Talks to the Trail API. With no EXPO_PUBLIC_API_URL the app runs on sample
 // data (demo.ts) and never touches the network.
 
+import { File } from 'expo-file-system';
+
 import * as demoData from './demo';
 import type { Prefs } from '../prefs';
 import type { ActivityData, ActivityFilters, AccountsData, EmailData, ImportPreview, AddData, BudgetsData, CalendarData, HomeData, InsightsData, ReviewData, SettingsData, SubscriptionsData, TransactionData } from './types';
@@ -41,19 +43,19 @@ export function setRenewedHandler(fn: ((token: string) => void) | null): void {
   onRenewed = fn;
 }
 
-async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown }): Promise<T> {
-  // A file goes as a form, with the type and boundary set by fetch; anything else as JSON.
-  const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown; type?: string }): Promise<T> {
+  // With a type the body goes as it is (a file's bytes); anything else as JSON.
+  const raw = !!init?.type;
   let res: Response;
   try {
     res = await fetch(`${BASE}/api/v1${path}`, {
       method: init?.method ?? 'GET',
       headers: {
         accept: 'application/json',
-        ...(init?.body === undefined || isForm ? {} : { 'content-type': 'application/json' }),
+        ...(init?.body === undefined ? {} : { 'content-type': init.type ?? 'application/json' }),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
       },
-      body: init?.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
+      body: init?.body === undefined ? undefined : raw ? (init.body as BodyInit) : JSON.stringify(init.body),
     });
   } catch {
     throw new ApiError(0, "Can't reach Trail. Check your connection and try again.");
@@ -177,13 +179,11 @@ export async function getEmail(id: number): Promise<EmailData> {
 }
 
 /** Sends a statement PDF; Trail reads it and keeps the entries for an hour while you look. */
-export async function uploadStatement(file: { uri: string; name: string; type: string } | Blob, name = 'statement.pdf'): Promise<{ id: string }> {
+export async function uploadStatement(file: { uri: string } | Blob): Promise<{ id: string }> {
   if (DEMO) throw new ApiError(0, NO_DEMO);
-  const form = new FormData();
-  // React Native sends a { uri, name, type } as the file itself; a browser needs a real Blob.
-  if (file instanceof Blob) form.append('file', file, name);
-  else form.append('file', file as unknown as Blob);
-  return call<{ id: string }>('/import', { method: 'POST', body: form });
+  // The PDF itself, not a form: the site refuses a form sent without an Origin header, and a phone sends none.
+  const body = file instanceof Blob ? file : await new File(file.uri).bytes();
+  return call<{ id: string }>('/import', { method: 'POST', body, type: 'application/pdf' });
 }
 
 /** What was read from an uploaded statement. */

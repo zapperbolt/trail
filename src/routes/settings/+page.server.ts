@@ -149,7 +149,7 @@ export const actions: Actions = {
 		const env = platform!.env;
 		if (locals.user!.admin) return fail(400, { wipeError: 'The host account cannot be deleted.' });
 		if (String((await request.formData()).get('confirm') ?? '').trim() !== 'DELETE') return fail(400, { wipeError: 'Type DELETE to confirm.' });
-		const { done } = await eraseStep({ DB: env.DB, RAW: env.RAW });
+		const { done } = await eraseStep({ DB: env.DB, RAW: env.RAW, BACKUPS: env.BACKUPS });
 		if (done) {
 			const me = await userById(env.CONTROL, locals.user!.id);
 			if (me) await removeUser(env.CONTROL, me);
@@ -238,7 +238,7 @@ export const actions: Actions = {
 		if (String((await request.formData()).get('confirm') ?? '').trim() !== 'DELETE') {
 			return fail(400, { wipeError: 'Type DELETE to confirm.' });
 		}
-		const { done } = await wipeStep({ DB: platform!.env.DB, RAW: platform!.env.RAW });
+		const { done } = await wipeStep({ DB: platform!.env.DB, RAW: platform!.env.RAW, BACKUPS: platform!.env.BACKUPS });
 		return { wiped: done, wiping: !done };
 	},
 	/** Files older uncategorised spends from known shops. Starts from the top each time it is pressed afresh. */

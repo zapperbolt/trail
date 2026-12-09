@@ -85,9 +85,22 @@ function prefixedKv(kv: KVNamespace, prefix: string): KVNamespace {
 	} as unknown as KVNamespace;
 }
 
+/** One person's folder in the backups bucket, as `prefixedKv` is for the key-value store. Only what maintenance.ts uses. */
+function prefixedR2(bucket: R2Bucket, prefix: string): R2Bucket {
+	return {
+		put: (key: string, ...rest: unknown[]) => (bucket.put as (...a: unknown[]) => unknown)(prefix + key, ...rest),
+		get: (key: string, ...rest: unknown[]) => (bucket.get as (...a: unknown[]) => unknown)(prefix + key, ...rest),
+		delete: (keys: string | string[]) => bucket.delete(Array.isArray(keys) ? keys.map((k) => prefix + k) : prefix + keys),
+		list: async (options: R2ListOptions = {}) => {
+			const page = await bucket.list({ ...options, prefix: prefix + (options.prefix ?? '') });
+			return { ...page, objects: page.objects.map((o) => ({ ...o, key: o.key.slice(prefix.length) })) };
+		}
+	} as unknown as R2Bucket;
+}
+
 /**
  * The environment as one person sees it: their database as `DB`, their corner
- * of the key-value store as `RAW`, their forwarding address and their email.
+ * of the key-value store as `RAW` (and of the backups bucket as `BACKUPS`), their forwarding address and their email.
  * The directory stays reachable as `CONTROL` for sign-in and invites.
  */
 export function tenantEnv<E extends BaseEnv>(env: E, user: User): E & { CONTROL: D1Database; CONTROL_KV: KVNamespace } {
@@ -96,6 +109,8 @@ export function tenantEnv<E extends BaseEnv>(env: E, user: User): E & { CONTROL:
 		DB: env.DB_FOR(user.id),
 		// The first account keeps the keys it already had.
 		RAW: user.raw_prefix === '' ? env.RAW : prefixedKv(env.RAW, user.raw_prefix ?? `u${user.id}:`),
+		// The first account keeps "backup/"; everyone else gets "u<id>/backup/".
+		BACKUPS: env.BACKUPS && user.raw_prefix !== '' ? prefixedR2(env.BACKUPS as R2Bucket, `u${user.id}/`) : env.BACKUPS,
 		CONTROL: env.DB,
 		CONTROL_KV: env.RAW,
 		INBOX_ADDRESS: user.inbox,
@@ -149,9 +164,14 @@ const SEND_WINDOW_MS = 15 * 60_000;
 const RESEND_GAP_MS = 30_000;
 // Five tries a code and four codes a quarter hour would still allow 1,920 guesses a day at
 // one address. This caps tries for an address across every code sent to it, at 360 a day.
-// An hour, not a day, and cleared by the right code: anyone can run it up for someone else.
+// Cleared by the right code: anyone can run it up for someone else.
 const TRIES_PER_HOUR = 15;
 const HOUR_S = 3600;
+// 360 a day is still about one account in 5 days across 500 people, by someone with many
+// addresses. This caps it at 40, so about one in 25,000 days per account. The cost: someone
+// can lock an address out of codes for a day (a passkey still works).
+const TRIES_PER_DAY = 40;
+const DAY_S = 86_400;
 
 export type SendMail = (mail: { to: string; subject: string; text: string }) => Promise<void>;
 
@@ -203,10 +223,13 @@ async function redeem(env: BaseEnv, secret: string, email: string, purpose: stri
 	if (!mine) return false;
 	// A keyed hash: the counters sit in a table with no row-level security, so no address is kept there.
 	const triesKey = `code:${await hmacHex(secret, `tries.${email}`)}`;
+	const dayKey = `codeday:${await hmacHex(secret, `tries.${email}`)}`;
 	if ((await hitLimit(env.DB, triesKey, HOUR_S, now)) > TRIES_PER_HOUR) return false;
+	if ((await hitLimit(env.DB, dayKey, DAY_S, now)) > TRIES_PER_DAY) return false;
 	if (code.length !== 6 || !timingSafeEqual(mine.code_hash, await hmacHex(secret, `${purpose}.${email}.${code}`))) return false;
 	await env.DB.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
 	await clearLimit(env.DB, triesKey);
+	await clearLimit(env.DB, dayKey);
 	return true;
 }
 

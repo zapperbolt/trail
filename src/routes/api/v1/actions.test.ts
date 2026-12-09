@@ -1,4 +1,29 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The PDF reader, standing in for a real statement: the same made-up DBS layout as statement.test.ts.
+vi.mock('unpdf', () => ({
+	getDocumentProxy: async () => ({}),
+	extractText: async () => ({
+		text: [
+			'Consolidated Statement\nAccount Summary as at 31 Jan 2026',
+			`Transaction Details as at 31 Jan 2026
+Deposits
+My Account Account No. 111-222333-4
+Date Description Withdrawal (-) Deposit (+) Balance
+CURRENCY: SINGAPORE DOLLAR
+Balance Brought Forward SGD 100.00
+02/01/2026 Debit Card Transaction
+SHOPEE SG MP SINGAPORE SGP 30DEC
+1111-2222-3333-4444
+25.50 74.50
+03/01/2026 Advice Point-Of-Sale Transaction or Proceeds
+NETS QR PAYMENT 600000000000001
+TO: AH SENG KOPI
+1.80 72.70
+Balance Carried Forward SGD 72.70`
+		]
+	})
+}));
 import { handle } from '../../../hooks.server';
 import { createManual, getRow } from '$lib/server/ledger';
 import { closeTestDbs, pgTestDb } from '$lib/server/pgtest';
@@ -70,12 +95,14 @@ async function world() {
 		send(txAct, `/api/v1/transactions/${id}/${action}`, token, { id: String(id), action }, body);
 	const read = async (token: string, name: string) => (await send(screen, `/api/v1/screens/${name}`, token, { screen: name })).json() as Promise<Record<string, unknown>>;
 	const fetchGet = (fn: Route, path: string, token?: string, params: Record<string, string> = {}) => send(fn, path, token, params);
-	/** A file upload, as the phone sends a statement. */
-	const upload = async (token: string, form: FormData) => {
+	/** A file upload: the phone sends the PDF itself as the body. */
+	const upload = async (token: string, body: FormData | Uint8Array<ArrayBuffer>) => {
 		const url = new URL('https://trail.test/api/v1/import');
+		const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+		if (body instanceof Uint8Array) headers['content-type'] = 'application/pdf';
 		const event = {
 			platform: { env } as { env: Record<string, unknown> },
-			request: new Request(url, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form }),
+			request: new Request(url, { method: 'POST', headers, body }),
 			cookies: { get: () => undefined, set: () => {}, delete: () => {} },
 			url,
 			params: {},
@@ -98,6 +125,15 @@ const spend = (counterparty: string, amount_minor: number) => ({
 });
 
 describe('changing things from the phone (/api/v1/actions)', () => {
+	it('keeps no readable internet address with the sign-in counters', async () => {
+		const { env, signIn, send } = await world();
+		await signIn('owner@example.test');
+		const wrong = await send(verify, '/api/v1/auth/verify', undefined, {}, { email: 'owner@example.test', code: '000000' });
+		expect(wrong.status).toBe(401);
+		const keys = (await env.DB.prepare('SELECT key FROM auth_limits').all<{ key: string }>()).results.map((r) => r.key);
+		expect(keys.some((k) => k.startsWith('lock:'))).toBe(true);
+		expect(keys.join(' ')).not.toMatch(/203\.0\.113/);
+	});
 	it("runs the web page's own action with the same fields", async () => {
 		const { signIn, run, read } = await world();
 		const token = await signIn('owner@example.test');
@@ -401,6 +437,21 @@ describe('the AI, filling categories, stored emails and statements', () => {
 		expect(confirm.status).toBe(400);
 		expect(await confirm.json()).toEqual({ error: 'That upload has expired. Upload the statement again.' });
 		expect((await send(importPost, '/api/v1/import/nope', token, { action: 'nope' }, {})).status).toBe(404);
+	});
+
+	it("imports a statement sent as the PDF itself, which the site's cross-site check lets through", async () => {
+		const { signIn, upload, fetchGet, send } = await world();
+		const token = await signIn('owner@example.test');
+		const up = await upload(token, new TextEncoder().encode('%PDF-1.4 made up'));
+		expect(up.status).toBe(200);
+		const { id } = (await up.json()) as { id: string };
+		const { preview } = (await (await fetchGet(importRead, `/api/v1/import?id=${id}`, token)).json()) as { preview: { rows: { i: number; status: string }[] } };
+		expect(preview.rows.map((r) => r.status)).toEqual(['new', 'new']);
+		const done = await send(importPost, '/api/v1/import/confirm', token, { action: 'confirm' }, { id, row: [0, 1] });
+		expect(await done.json()).toEqual({ ok: true, done: 2 });
+		// Too big is refused, and an empty body is not a statement.
+		expect((await upload(token, new Uint8Array(8_600_000))).status).toBe(413);
+		expect((await upload(token, new Uint8Array(0))).status).toBe(400);
 	});
 });
 

@@ -11,18 +11,20 @@ export interface AmountCandidate {
 }
 
 // Words directly after an amount that make it a limit/descriptor rather than a
-// payment. Ported from the reference parser (index.ts:99).
-const AMOUNT_BLOCK =
-	'million|billion|thousand|hundred|per|month|limit|transaction limit|annual|daily|weekly|k';
+// payment. Ported from the reference parser (index.ts:99). No "k": "5k" is already refused by
+// the letter check after it, and "k" as a word here blocked "SGD 5.00 K-BOX".
+const AMOUNT_BLOCK = 'million|billion|thousand|hundred|per|month|limit|transaction limit|annual|daily|weekly';
 
 const CURRENCY_FIRST = new RegExp(
 	`(?<![A-Za-z0-9])(?<currency>${CURRENCY_PATTERN})\\s*(?<amount>\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![,.]\\d)(?![ \\t\\u00A0]*(?:${AMOUNT_BLOCK})\\b)(?![A-Za-z0-9])(?!\\.\\d)`,
 	'gi'
 );
 const AMOUNT_FIRST = new RegExp(
-	`(?<![A-Za-z0-9.,])(?<amount>\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![,.]\\d)[ \\t\\u00A0]*(?<currency>${CURRENCY_PATTERN})(?![ \\t\\u00A0]*(?:${AMOUNT_BLOCK})\\b)(?![A-Za-z0-9])`,
+	`(?<![A-Za-z0-9.,])(?<amount>\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![,.]\\d)[ \\t\\u00A0]*(?<currency>${CURRENCY_PATTERN})(?![ \\t\\u00A0]*(?:${AMOUNT_BLOCK})\\b)(?![A-Za-z0-9])(?![ \\t\\u00A0]*\\d)`,
 	'gi'
 );
+// The last check above: in "Card ending 1234 SGD 5.00" the currency starts its own amount,
+// so the number in front of it (a card number, a reference) is not an amount.
 
 /** A currency code written right beside a bare "$" ("USD $5.00", "$5.00 USD") says which dollar it is. */
 function codeBeside(text: string, start: number, end: number): string | null {

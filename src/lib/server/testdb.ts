@@ -18,7 +18,12 @@ export async function testDb(): Promise<D1Database> {
 export function testKv(): KVNamespace {
 	const m = new Map<string, string>();
 	return {
-		get: async (k: string) => m.get(k) ?? null,
+		// As KV does: `get(key, 'json')` (or `{ type: 'json' }`) hands back the parsed value.
+		get: async (k: string, type?: string | { type?: string }) => {
+			const v = m.get(k);
+			if (v === undefined) return null;
+			return (typeof type === 'string' ? type : type?.type) === 'json' ? JSON.parse(v) : v;
+		},
 		put: async (k: string, v: string) => void m.set(k, v),
 		delete: async (k: string) => void m.delete(k),
 		list: async ({ prefix = '', limit = 1000 }: { prefix?: string; limit?: number } = {}) => ({

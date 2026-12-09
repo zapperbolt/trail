@@ -1,5 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { clearFailures, clearPasscodeTries, codeAskAllowed, isLockedOut, passcodeMatches, passcodeTry, passcodeUsable, recordFailure, startSession } from '$lib/server/session';
+import { clearFailures, clearPasscodeTries, codeAskAllowed, isLockedOut, passcodeMatches, passcodeTry, passcodeUsable, recordFailure, startSession, placeOf } from '$lib/server/session';
 import { checkCode, cleanEmail, ensureOwner, ensureSeeded, requestCode, userByEmail, validEmail } from '$lib/server/tenant';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -17,7 +17,7 @@ export const actions: Actions = {
 	code: async ({ request, platform, getClientAddress }) => {
 		const env = platform?.env;
 		if (!env?.SESSION_SECRET) return fail(503, { error: 'App is not configured yet.' });
-		const ip = getClientAddress();
+		const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 		if ((await isLockedOut(env.DB, ip)) || !(await codeAskAllowed(env.DB, ip))) return fail(429, { error: 'Too many attempts. Try again in 15 minutes.' });
 		const email = cleanEmail(String((await request.formData()).get('email') ?? ''));
 		if (!validEmail(email)) return fail(400, { error: 'Enter your email address.' });
@@ -30,7 +30,7 @@ export const actions: Actions = {
 	verify: async ({ request, cookies, platform, getClientAddress }) => {
 		const env = platform?.env;
 		if (!env?.SESSION_SECRET) return fail(503, { error: 'App is not configured yet.' });
-		const ip = getClientAddress();
+		const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 		if (await isLockedOut(env.DB, ip)) return fail(429, { error: 'Too many attempts. Try again in 15 minutes.' });
 		const f = await request.formData();
 		const email = cleanEmail(String(f.get('email') ?? ''));
@@ -52,7 +52,7 @@ export const actions: Actions = {
 		if (!passcodeUsable(env.PASSCODE)) {
 			return fail(503, { usePasscode: true, error: 'The passcode is switched off because it is shorter than 12 characters. Sign in with an emailed code or a passkey.' });
 		}
-		const ip = getClientAddress();
+		const ip = await placeOf(env.SESSION_SECRET, getClientAddress());
 		// Two locks: this address, and the passcode itself whoever is trying.
 		if ((await isLockedOut(env.DB, ip)) || !(await passcodeTry(env.DB))) return fail(429, { usePasscode: true, error: 'Too many attempts. Try again in 15 minutes.' });
 		const passcode = String((await request.formData()).get('passcode') ?? '');

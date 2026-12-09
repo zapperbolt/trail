@@ -10,7 +10,7 @@ import { withDatabase } from '../src/lib/server/database';
 import { runDigest } from '../src/lib/server/digest';
 import { purgeLimits } from '../src/lib/server/limits';
 import { handleEmail, type InboundEnv } from '../src/lib/server/email-inbound';
-import { dueThisHour, runForEach } from '../src/lib/server/nightly';
+import { dueNow, hourlyTurn, runForEach } from '../src/lib/server/nightly';
 import { runScheduled, type MaintenanceEnv } from '../src/lib/server/maintenance';
 
 import { ensureOwner, listUsers, tenantEnv, type BaseEnv } from '../src/lib/server/tenant';
@@ -48,19 +48,21 @@ function mailer(env: MailEnv): ((mail: Mail) => Promise<void>) | undefined {
 }
 
 /**
- * The hourly job. Each person gets one hour of the night (03:00 Singapore time
- * onwards, by account number, wrapping after 24), which keeps every run small: purge,
- * backup, and the emails they have switched on.
+ * The job that runs every 5 minutes. Each person gets one 5-minute slot a day (03:00
+ * Singapore time onwards, by account number, wrapping after 288), which keeps every run
+ * small: purge, backup, and the emails they have switched on.
  */
 async function nightly(env: MailEnv, now = new Date()): Promise<void> {
 	const base = env as unknown as BaseEnv;
-	// Nothing below depends on it: the owner exists after the first sign-in or email.
-	await ensureOwner(base).catch((err) => console.error('[cron] owner check failed', { kind: err instanceof Error ? err.name : typeof err }));
-	await purgeLimits(env.DB, now).catch((err) => console.error('[limits] purge failed', { kind: err instanceof Error ? err.name : typeof err }));
+	if (hourlyTurn(now)) {
+		// Nothing below depends on it: the owner exists after the first sign-in or email.
+		await ensureOwner(base).catch((err) => console.error('[cron] owner check failed', { kind: err instanceof Error ? err.name : typeof err }));
+		await purgeLimits(env.DB, now).catch((err) => console.error('[limits] purge failed', { kind: err instanceof Error ? err.name : typeof err }));
+	}
 	const users = await listUsers(env.DB);
 	const send = mailer(env);
 	const domain = (env.INBOX_ADDRESS ?? '').split('@')[1];
-	await runForEach(dueThisHour(users, now), async (user) => {
+	await runForEach(dueNow(users, now), async (user) => {
 		const mine = tenantEnv(base, user) as unknown as MailEnv;
 		// Upkeep that fails must not cost this person their emails for the day.
 		await runScheduled(mine, now).catch((err) => console.error('[cron] upkeep failed', { kind: err instanceof Error ? err.name : typeof err }));
@@ -76,7 +78,8 @@ export default {
 	async email(message: ForwardableEmailMessage, env: InboundEnv) {
 		await handleEmail(message, withDatabase(env));
 	},
-	async scheduled(_event: ScheduledController, env: MailEnv, ctx: ExecutionContext) {
-		ctx.waitUntil(nightly(withDatabase(env)));
+	async scheduled(event: ScheduledController, env: MailEnv, ctx: ExecutionContext) {
+		// The time the run was due, not when it started: a late start keeps its slot.
+		ctx.waitUntil(nightly(withDatabase(env), new Date(event.scheduledTime)));
 	}
 };

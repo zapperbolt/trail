@@ -33,10 +33,10 @@
 	// Sends the weekly summary and budget nudges to the owner. It can only reach
 	// addresses verified under Email Routing on this account.
 	"send_email": [{ "name": "MAIL" }],
-	// Every hour. Each person gets one hour of the night, from 03:00 Singapore time:
-	// purge raw email bodies past their retention, send their emails, and on Sundays
-	// write the weekly backup.
-	"triggers": { "crons": ["0 * * * *"] },
+	// Every 5 minutes. Each person gets one 5-minute slot a day, from 03:00 Singapore time:
+	// purge raw email bodies past their retention, send their emails, and on Mondays
+	// write the weekly backup. Small runs stay inside the limit on calls per run.
+	"triggers": { "crons": ["*/5 * * * *"] },
 	// Weekly backups go to KV (the last 8 are kept) until an R2 bucket is bound.
 	// To use R2: `npx wrangler r2 bucket create trail-backups`,
 	// then uncomment this block and deploy.
