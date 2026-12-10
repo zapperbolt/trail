@@ -24,7 +24,7 @@
 		let inn = 0;
 		let out = 0;
 		for (const r of data.rows) {
-			if (r.ignored || r.currency !== 'SGD' || r.amount_minor === null) continue;
+			if (r.ignored || (r.possible_dup_of !== null && !r.confirmed_at) || r.currency !== 'SGD' || r.amount_minor === null) continue;
 			if (r.direction === 'credit') inn += r.amount_minor;
 			else if (r.direction === 'debit') out += r.amount_minor;
 			else if (r.direction === 'refund') out -= r.amount_minor;
@@ -42,7 +42,7 @@
 		}
 		return [...map.entries()].map(([day, rows]) => {
 			const net = rows.reduce((sum, r) => {
-				if (r.ignored || r.currency !== 'SGD' || r.amount_minor === null) return sum;
+				if (r.ignored || (r.possible_dup_of !== null && !r.confirmed_at) || r.currency !== 'SGD' || r.amount_minor === null) return sum;
 				if (r.direction === 'credit' || r.direction === 'refund') return sum + r.amount_minor;
 				if (r.direction === 'debit') return sum - r.amount_minor;
 				return sum;

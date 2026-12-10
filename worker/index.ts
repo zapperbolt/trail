@@ -10,6 +10,7 @@ import { withDatabase } from '../src/lib/server/database';
 import { runDigest } from '../src/lib/server/digest';
 import { purgeLimits } from '../src/lib/server/limits';
 import { handleEmail, type InboundEnv } from '../src/lib/server/email-inbound';
+import { sweepStuck } from '../src/lib/server/ingest';
 import { dueNow, hourlyTurn, runForEach } from '../src/lib/server/nightly';
 import { runScheduled, type MaintenanceEnv } from '../src/lib/server/maintenance';
 
@@ -66,6 +67,7 @@ async function nightly(env: MailEnv, now = new Date()): Promise<void> {
 		const mine = tenantEnv(base, user) as unknown as MailEnv;
 		// Upkeep that fails must not cost this person their emails for the day.
 		await runScheduled(mine, now).catch((err) => console.error('[cron] upkeep failed', { kind: err instanceof Error ? err.name : typeof err }));
+		await sweepStuck(mine.DB, now).catch((err) => console.error('[cron] stuck emails failed', { kind: err instanceof Error ? err.name : typeof err }));
 		if (!send || !domain) return;
 		const sent = await runDigest(mine.DB, `https://${domain}`, (m) => send({ ...m, to: user.email }), now);
 		console.log('[cron] emails', { sent: sent.length });

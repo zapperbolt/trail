@@ -330,6 +330,27 @@ describe('sign-in, people and your data, from the phone', () => {
 		expect(await res.json()).toEqual({ error: 'Only the host can invite people.' });
 	});
 
+	it("lets only the host remove a person, and nobody remove someone else's passkey", async () => {
+		const { env, signIn, run, read } = await world();
+		const owner = await signIn('owner@example.test');
+		await run(owner, 'settings', 'invite', { email: 'friend@example.test' });
+		const friend = await signIn('friend@example.test');
+		const ownerId = (await env.DB.prepare(`SELECT id FROM users WHERE email = 'owner@example.test'`).first<{ id: number }>())!.id;
+		await env.DB.prepare(`INSERT INTO passkeys (id, public_key, name, user_id) VALUES ('owner-key', 'x', 'Owner phone', ?)`).bind(ownerId).run();
+
+		const remove = await run(friend, 'settings', 'removePerson', { email: 'owner@example.test' });
+		expect(remove.status).toBe(403);
+		expect(await remove.json()).toEqual({ error: 'Only the host can do that.' });
+		expect((await run(friend, 'settings', 'removePerson', { email: 'friend@example.test' })).status).toBe(403);
+		expect(await read(owner, 'settings')).toBeTruthy();
+
+		await run(friend, 'settings', 'removePasskey', { id: 'owner-key' });
+		expect(await env.DB.prepare(`SELECT id FROM passkeys WHERE id = 'owner-key'`).first()).toMatchObject({ id: 'owner-key' });
+		// The owner can remove their own.
+		await run(owner, 'settings', 'removePasskey', { id: 'owner-key' });
+		expect(await env.DB.prepare(`SELECT id FROM passkeys WHERE id = 'owner-key'`).first()).toBeNull();
+	});
+
 	it('emails a code to a new address before changing it', async () => {
 		const { signIn, run, mail } = await world();
 		const token = await signIn('owner@example.test');

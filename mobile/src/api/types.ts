@@ -15,6 +15,8 @@ export interface LedgerRow {
   ignored: number;
   needs_review: number;
   confirmed_at: string | null;
+  /** Set on a likely copy of another alert; it counts once checked. */
+  possible_dup_of: number | null;
 }
 
 export interface MonthSummary {

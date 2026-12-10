@@ -218,8 +218,9 @@ export interface Correction {
 
 /** Writes the owner's values into user_* columns and confirms the row. */
 export async function saveCorrection(db: D1Database, id: number, c: Correction) {
-	await db
-		.prepare(
+	// One batch, so one transaction: a save cut off halfway must not leave splits bigger than the new amount.
+	const steps = [
+		db.prepare(
 			`UPDATE transactions SET
 			   user_direction = ?, user_amount_minor = ?, user_currency = ?, user_counterparty = ?,
 			   user_occurred_at = ?, user_category_id = ?, note = ?, ignored = ?,
@@ -227,6 +228,8 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 			   -- Choosing "Uncategorised" must stick, so the parser's guess goes too.
 			   parsed_category_id = CASE WHEN ?::bigint IS NULL THEN NULL ELSE parsed_category_id END,
 			   needs_review = 0, confirmed_at = ?,
+			   -- The owner chose this direction; if it becomes a refund again, netPaidBack marks it anew.
+			   auto_refund = false,
 			   -- A corrected direction says which way the money went; a transfer does not, so what is known is kept.
 			   flow = COALESCE(?, flow)
 			 WHERE id = ?`
@@ -235,35 +238,36 @@ export async function saveCorrection(db: D1Database, id: number, c: Correction) 
 			c.direction, c.amount_minor, c.currency, c.counterparty, c.occurred_at, c.category_id, c.note,
 			c.ignored ? 1 : 0, c.category_id, c.category_id, new Date().toISOString(), flowOf(c.direction), id
 		)
-		.run();
+	];
 	if (c.account_id !== undefined) {
 		// Skipped when it would clash: the same bank reference can only sit on an account once.
 		// Only when the account really changed: a card payment stays on its card otherwise.
-		await db
-			.prepare(
+		steps.push(
+			db.prepare(
 				`UPDATE transactions SET account_id = ?1::bigint WHERE id = ?2
 				   AND COALESCE((SELECT COALESCE(a.linked_to, a.id) FROM accounts a WHERE a.id = transactions.account_id), -1) IS DISTINCT FROM COALESCE(?1::bigint, -1)
 				   AND NOT EXISTS (SELECT 1 FROM transactions o WHERE o.account_id = ?1::bigint AND o.bank_ref = transactions.bank_ref AND o.id <> transactions.id)`
 			)
 			.bind(c.account_id, id)
-			.run();
+		);
 	}
 	// Splits must stay below the amount; if an edit breaks that, drop them.
-	await db
-		.prepare(
+	steps.push(
+		db.prepare(
 			`DELETE FROM splits WHERE transaction_id = ?1
 			   AND (SELECT COALESCE(SUM(amount_minor), 0) FROM splits WHERE transaction_id = ?1) >= ?2`
 		)
 		.bind(id, c.amount_minor)
-		.run();
+	);
 	// Raw body can now be purged on schedule (kept 90 days).
-	await db
-		.prepare(
+	steps.push(
+		db.prepare(
 			`UPDATE raw_emails SET purge_after = ?
 			 WHERE id = (SELECT raw_email_id FROM transactions WHERE id = ?)`
 		)
 		.bind(new Date(Date.now() + 90 * 86_400_000).toISOString(), id)
-		.run();
+	);
+	await db.batch(steps);
 	if (c.direction === 'credit' && c.category_id !== null) await netPaidBack(db);
 }
 
@@ -285,7 +289,8 @@ export async function netPaidBack(db: D1Database) {
 			`UPDATE transactions SET parsed_direction = 'refund'
 			 WHERE parsed_direction = 'credit' AND user_direction IS NULL AND COALESCE(user_category_id, parsed_category_id) IN ${OFFSET}`
 		),
-		db.prepare(`UPDATE transactions SET user_direction = 'refund' WHERE user_direction = 'credit' AND COALESCE(user_category_id, parsed_category_id) IN ${OFFSET}`)
+		// Marked as Trail's doing, so a category change can undo it (and never a refund chosen by hand).
+		db.prepare(`UPDATE transactions SET user_direction = 'refund', auto_refund = true WHERE user_direction = 'credit' AND COALESCE(user_category_id, parsed_category_id) IN ${OFFSET}`)
 	]);
 }
 
@@ -362,18 +367,19 @@ export async function createTransfer(db: D1Database, m: Move): Promise<number[]>
 		m.from === null ? null : { account: m.from, flow: 'out', name: m.to === null ? 'Moved out' : `To ${labels.get(m.to) ?? 'account'}` },
 		m.to === null ? null : { account: m.to, flow: 'in', name: m.from === null ? 'Moved in' : `From ${labels.get(m.from) ?? 'account'}` }
 	].filter((s) => s !== null);
-	const ids: number[] = [];
-	for (const s of sides) {
-		const row = await db
-			.prepare(
+	// Both halves in one batch, so one transaction: never money out of one account and nothing into the other.
+	const written = await db.batch(
+		sides.map((s) =>
+			db.prepare(
 				`INSERT INTO transactions (source, received_at, user_direction, user_amount_minor, user_currency, user_counterparty,
 				   user_occurred_at, note, category_source, parse_path, confirmed_at, account_id, flow)
 				 VALUES ('manual', ?1, 'transfer', ?2, ?3, ?4, ?5, ?6, 'user', 'manual', ?1, ?7, ?8) RETURNING id`
 			)
 			.bind(now, m.amount_minor, m.currency, s.name, m.occurred_at, m.note, s.account, s.flow)
-			.first<{ id: number }>();
-		ids.push(row!.id);
-	}
+		)
+	);
+	const ids = written.map((r) => (r.results as { id: number }[])[0].id);
+	// Pairing them can come after: each row already moves its own account's balance correctly.
 	if (ids.length) {
 		await db
 			.prepare(`UPDATE transactions SET transfer_group_id = ? WHERE id IN (${ids.map(() => '?').join(',')})`)
@@ -1018,8 +1024,8 @@ export async function setCategoryType(db: D1Database, id: number, type: Category
 				.bind(id),
 			db
 				.prepare(
-					`UPDATE transactions SET user_direction = 'credit'
-					 WHERE user_direction = 'refund' AND refund_of_id IS NULL AND COALESCE(user_category_id, parsed_category_id) = ?`
+					`UPDATE transactions SET user_direction = 'credit', auto_refund = false
+					 WHERE user_direction = 'refund' AND auto_refund AND refund_of_id IS NULL AND COALESCE(user_category_id, parsed_category_id) = ?`
 				)
 				.bind(id)
 		]);
@@ -1052,8 +1058,8 @@ export async function deleteCategory(db: D1Database, id: number) {
 			.bind(id),
 		db
 			.prepare(
-				`UPDATE transactions SET user_direction = 'credit'
-				 WHERE user_direction = 'refund' AND refund_of_id IS NULL
+				`UPDATE transactions SET user_direction = 'credit', auto_refund = false
+				 WHERE user_direction = 'refund' AND auto_refund AND refund_of_id IS NULL
 				   AND COALESCE(user_category_id, parsed_category_id) = ?1 AND (SELECT money_in FROM categories WHERE id = ?1) = 'offset'`
 			)
 			.bind(id),

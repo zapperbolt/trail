@@ -66,6 +66,32 @@ describe('money in', () => {
 		expect((await listCategories(t.DB)).find((c) => c.id === allowance)).toMatchObject({ kind: 'income', money_in: 'earned' });
 	});
 
+	it('leaves a refund the owner chose by hand when its category changes or goes, and undoes only those Trail made', async () => {
+		const t = await setup();
+		const cashback = await t.cat('Cashback');
+		const insert = (direction: string, name: string) =>
+			t.DB.prepare(
+				`INSERT INTO transactions (source, received_at, account_id, parsed_direction, user_direction, flow, parsed_amount_minor, parsed_currency, parsed_counterparty, parsed_occurred_at, user_category_id)
+				 VALUES ('manual', '2026-11-10T04:00:00.000Z', 1, 'credit', ?, 'in', 1000, 'SGD', ?, '2026-11-10T04:00:00.000Z', ?)`
+			)
+				.bind(direction, name, cashback)
+				.run();
+		await insert('refund', 'CHOSE REFUND');
+		await insert('credit', 'CHOSE MONEY IN');
+		const { netPaidBack } = await import('./ledger');
+		await netPaidBack(t.DB);
+		const direction = async () =>
+			Object.fromEntries((await t.DB.prepare('SELECT parsed_counterparty AS n, user_direction AS d FROM transactions ORDER BY id').all<{ n: string; d: string }>()).results.map((r) => [r.n, r.d]));
+		expect(await direction()).toEqual({ 'CHOSE REFUND': 'refund', 'CHOSE MONEY IN': 'refund' });
+		await setCategoryType(t.DB, cashback, 'other');
+		expect(await direction()).toEqual({ 'CHOSE REFUND': 'refund', 'CHOSE MONEY IN': 'credit' });
+		// The same when the category is deleted.
+		await setCategoryType(t.DB, cashback, 'offset');
+		const { deleteCategory } = await import('./ledger');
+		await deleteCategory(t.DB, cashback);
+		expect(await direction()).toEqual({ 'CHOSE REFUND': 'refund', 'CHOSE MONEY IN': 'credit' });
+	});
+
 	it('adds a category of each type', async () => {
 		const t = await setup();
 		await addCategory(t.DB, 'Tutoring', 'earned');

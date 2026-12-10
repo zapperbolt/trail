@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanRule, DEFAULT_RULE, isWorkingDay, monthDays, monthLabel, monthOf, type PayRule } from '../payday';
+import { cleanRule, DEFAULT_RULE, hasHolidays, isWorkingDay, monthDays, monthLabel, monthOf, type PayRule } from '../payday';
 import { monthProgress } from './insights';
 import { currentMonth, dailySpend, monthRange, monthSummary, monthlyTrend, setSetting } from './ledger';
 import { payRule, readPayRule, withPayRule } from './period';
@@ -10,6 +10,12 @@ afterEach(closeTestDbs);
 
 // Every value below is made up. Times are Singapore time unless they end in Z.
 const at = (sgt: string) => new Date(`${sgt}+08:00`);
+
+describe('public holidays', () => {
+	// A pay day moved off a holiday goes wrong quietly once a year has no list, so the build says so first.
+	it("lists next year's Singapore public holidays (add them to src/lib/payday.ts when MOM publishes them)", () =>
+		expect(hasHolidays(new Date().getUTCFullYear() + 1)).toBe(true));
+});
 const on = (day: number, shift: PayRule['shift'] = 'none'): PayRule => ({ kind: 'day', day, shift });
 const FIRST: PayRule = { kind: 'first', day: 1, shift: 'none' };
 const LAST: PayRule = { kind: 'last', day: 1, shift: 'none' };

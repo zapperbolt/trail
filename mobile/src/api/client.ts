@@ -43,12 +43,35 @@ export function setRenewedHandler(fn: ((token: string) => void) | null): void {
   onRenewed = fn;
 }
 
-async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown; type?: string }): Promise<T> {
+const OFFLINE = "Can't reach Trail. Check your connection and try again.";
+
+/** Gives up on a request after `ms`: on a poor signal a phone can otherwise wait for ever, and a button stays busy. */
+async function timed<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ms);
+  try {
+    const out = await run(stop.signal);
+    // Reading the answer can stall too, and a stalled read is swallowed below as "no JSON".
+    if (stop.signal.aborted) throw new ApiError(0, OFFLINE);
+    return out;
+  } catch (err) {
+    throw stop.signal.aborted ? new ApiError(0, OFFLINE) : err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A statement upload can be 8 MB on a slow line; anything else is small. */
+const call = <T,>(path: string, init?: { method?: 'GET' | 'POST'; body?: unknown; type?: string }): Promise<T> =>
+  timed(init?.type ? 90_000 : 20_000, (signal) => send<T>(path, signal, init));
+
+async function send<T>(path: string, signal: AbortSignal, init?: { method?: 'GET' | 'POST'; body?: unknown; type?: string }): Promise<T> {
   // With a type the body goes as it is (a file's bytes); anything else as JSON.
   const raw = !!init?.type;
   let res: Response;
   try {
     res = await fetch(`${BASE}/api/v1${path}`, {
+      signal,
       method: init?.method ?? 'GET',
       headers: {
         accept: 'application/json',
@@ -58,7 +81,7 @@ async function call<T>(path: string, init?: { method?: 'GET' | 'POST'; body?: un
       body: init?.body === undefined ? undefined : raw ? (init.body as BodyInit) : JSON.stringify(init.body),
     });
   } catch {
-    throw new ApiError(0, "Can't reach Trail. Check your connection and try again.");
+    throw new ApiError(0, OFFLINE);
   }
   if (res.status === 401 && token) onSignedOut?.();
   const fresh = res.headers.get('x-trail-token');
@@ -154,11 +177,15 @@ export async function actOnTransaction(id: number, action: 'save' | 'paidBack' |
 /** A file the website offers as a download (CSV export, backup): its name and contents. */
 export async function getFile(path: '/export' | '/export/backup', params: Record<string, string | undefined> = {}): Promise<{ name: string; type: string; text: string }> {
   if (DEMO) throw new ApiError(0, 'Sample data cannot be exported.');
+  return timed(60_000, (signal) => download(path, params, signal));
+}
+
+async function download(path: string, params: Record<string, string | undefined>, signal: AbortSignal): Promise<{ name: string; type: string; text: string }> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/v1${path}${query(params)}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+    res = await fetch(`${BASE}/api/v1${path}${query(params)}`, { signal, headers: token ? { authorization: `Bearer ${token}` } : {} });
   } catch {
-    throw new ApiError(0, "Can't reach Trail. Check your connection and try again.");
+    throw new ApiError(0, OFFLINE);
   }
   if (res.status === 401 && token) onSignedOut?.();
   if (!res.ok) {

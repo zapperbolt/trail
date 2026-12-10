@@ -30,20 +30,24 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const changes = useChanges();
   // What the server last said, kept apart from who is signed in so signing out shows Trail's own look at once.
   const [loaded, setLoaded] = useState<Prefs | null>(null);
+  // Signing out forgets the last person's settings, so the next person never starts with them.
+  const [wasSignedIn, setWasSignedIn] = useState(signedIn);
+  if (wasSignedIn !== signedIn) {
+    setWasSignedIn(signedIn);
+    if (!signedIn) setLoaded(null);
+  }
   const prefs = signedIn && loaded ? loaded : DEFAULT_PREFS;
+  // Hidden until the settings say otherwise: a slow or failed read must not show every figure.
+  const hidden = signedIn && (loaded?.hideAmounts ?? true);
+  useEffect(() => setAmountsHidden(hidden), [hidden]);
 
   // Read again after every change this phone makes, so a new colour shows at once.
   useEffect(() => {
-    if (!signedIn) {
-      setAmountsHidden(false);
-      return;
-    }
+    if (!signedIn) return;
     let live = true;
     getPrefs()
       .then((p) => {
-        if (!live) return;
-        setLoaded(p);
-        setAmountsHidden(p.hideAmounts);
+        if (live) setLoaded(p);
       })
       // A failed read keeps the look on screen; each screen says for itself when it cannot load.
       .catch(() => {});

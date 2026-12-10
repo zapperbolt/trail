@@ -291,6 +291,9 @@ export async function requestEmailChange(env: BaseEnv, secret: string, user: Use
 	if (email === user.email) return 'That is already your address.';
 	const taken = (await userByEmail(env.DB, email)) ?? (await env.DB.prepare('SELECT email FROM invites WHERE email = ?').bind(email).first());
 	if (taken) return 'That address is already in use here.';
+	// Each target address has its own limit; this one stops one person mailing codes to address after address.
+	const mine = `chg:${await hmacHex(secret, `change.${user.id}`)}`;
+	if ((await hitLimit(env.DB, mine, SEND_WINDOW_MS / 1000, now)) > MAX_SENDS) return 'Too many codes asked for. Try again in 15 minutes.';
 	const out = await issue(env, secret, email, `change${user.id}`, send, now);
 	return out === 'sent' ? null : out === 'wait' ? 'Too many codes asked for. Try again in 15 minutes.' : 'The code could not be emailed to that address. It may need verifying by whoever runs this Trail.';
 }

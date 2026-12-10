@@ -19,8 +19,8 @@ type Row = ActivityData['rows'][number];
 /** The filters behind the Filters button: everything but month, search and in/out. */
 type More = Pick<ActivityFilters, 'cat' | 'acc' | 'min' | 'max' | 'from' | 'to'>;
 
-/** What counts, as on the web: SGD rows in totals, with refunds taking away from spending. */
-const counts = (r: Row) => !r.ignored && r.currency === 'SGD' && r.amount_minor !== null;
+/** What counts, as on the web: SGD rows in totals (not a copy still to check), with refunds taking away from spending. */
+const counts = (r: Row) => !r.ignored && !(r.possible_dup_of !== null && !r.confirmed_at) && r.currency === 'SGD' && r.amount_minor !== null;
 
 /** Rows arrive newest first; this keeps that order and puts each under its Singapore day, with the day's net. */
 function byDay(rows: Row[]) {

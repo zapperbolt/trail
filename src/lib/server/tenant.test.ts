@@ -336,6 +336,20 @@ describe('keeping people apart', () => {
 });
 
 describe('leaving and changing address', () => {
+	it('emails at most four change codes a quarter hour for one person, whatever the addresses', async () => {
+		const { env, send, mail, join } = await world();
+		await ensureOwner(env);
+		const a = await join('a@example.test');
+		const at = new Date('2026-11-20T00:00:00Z');
+		const before = mail.length;
+		for (let i = 0; i < 4; i++) expect(await requestEmailChange(env, SECRET, a, `new${i}@example.test`, send, at)).toBeNull();
+		expect(await requestEmailChange(env, SECRET, a, 'new4@example.test', send, at)).toBe('Too many codes asked for. Try again in 15 minutes.');
+		expect(mail.length - before).toBe(4);
+		expect(await requestEmailChange(env, SECRET, a, 'new4@example.test', send, new Date(at.getTime() + 16 * 60_000))).toBeNull();
+		// Counted by a keyed hash, as the other limits are.
+		const keys = (await env.DB.prepare('SELECT key FROM auth_limits').all<{ key: string }>()).results.map((r) => r.key).join(' ');
+		expect(keys).not.toMatch(new RegExp(`\\b${a.id}\\b|example`));
+	});
 	it('moves an account to a new address only with a code sent there', async () => {
 		const { env, send, codeFor, join } = await world();
 		await ensureOwner(env);

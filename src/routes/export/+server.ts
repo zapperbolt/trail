@@ -28,7 +28,8 @@ export const GET: RequestHandler = async ({ url, platform }) => {
 				r.category_name,
 				r.account_label,
 				r.note,
-				r.ignored ? 'no' : 'yes'
+				// As Home counts it: not hidden, not a move between accounts, not a copy still to check.
+				r.ignored || r.direction === 'transfer' || (r.possible_dup_of !== null && !r.confirmed_at) ? 'no' : 'yes'
 			];
 		})
 	);

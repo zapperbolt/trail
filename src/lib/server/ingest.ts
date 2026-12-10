@@ -98,6 +98,28 @@ export async function ingestEmail(env: IngestEnv, input: IngestInput): Promise<I
 	}
 }
 
+/** How long an email's body is kept once nothing more is needed from it. */
+const RETAIN_MS = 90 * 86_400_000;
+
+/**
+ * Emails stored over an hour ago that never got as far as a row: the Worker stopped
+ * between storing and reading them. Each becomes a row to check, as a failed read does.
+ * Run by the nightly job, for one person; a few at a time. Returns how many.
+ */
+export async function sweepStuck(db: D1Database, now = new Date()): Promise<number> {
+	const stuck = await db
+		.prepare(
+			`SELECT r.id, r.received_at FROM raw_emails r
+			 WHERE r.parse_status = 'stored' AND r.received_at < ?
+			   AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.raw_email_id = r.id)
+			 ORDER BY r.id LIMIT 40`
+		)
+		.bind(new Date(now.getTime() - 3_600_000).toISOString())
+		.all<{ id: number; received_at: string }>();
+	for (const r of stuck.results) await unread(db, r.id, r.received_at);
+	return stuck.results.length;
+}
+
 /** The row for an email that is stored but could not be read or booked: the owner checks it by hand. */
 async function unread(db: D1Database, rawEmailId: number, receivedAt: string): Promise<IngestOutcome> {
 	const id = await upsertTransaction(db, rawEmailId, receivedAt, {
@@ -125,6 +147,8 @@ async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, pars
 	const noAmount = findAmountCandidates(body).length === 0;
 	if (noAmount && !hasUnreadAmount(body)) {
 		await setStatus(env.DB, rawEmailId, 'no_amount');
+		// Nothing to confirm, so nothing else would ever set when its body goes: 90 days, as for the rest.
+		await env.DB.prepare('UPDATE raw_emails SET purge_after = ? WHERE id = ?').bind(new Date(Date.now() + RETAIN_MS).toISOString(), rawEmailId).run();
 		return { status: 'no_amount', rawEmailId };
 	}
 
@@ -198,7 +222,7 @@ async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, pars
 	// Money arriving on a credit card is the bill being paid, not income.
 	if (accountKind === 'credit' && direction === 'credit') direction = 'transfer';
 
-	const needsReview = result.needs_review || !!dup ? 1 : 0;
+	let needsReview = result.needs_review || !!dup ? 1 : 0;
 	const excerpt = findAmountCandidates(body)
 		.map((c) => c.line)
 		.join(' | ')
@@ -224,6 +248,28 @@ async function book(env: IngestEnv, rawEmailId: number, receivedAt: string, pars
 	});
 
 	if (categoryId && direction === 'credit') await netPaidBack(env.DB);
+
+	// Two copies read at the same moment both miss each other above. Whichever finishes
+	// second sees the other here, and the later email of the two is marked as the copy.
+	if (!dup) {
+		const other = await env.DB.prepare(
+			`SELECT t.id, r.id AS raw FROM raw_emails r JOIN transactions t ON t.raw_email_id = r.id
+			 WHERE r.body_sha256 = ? AND r.id <> ? ORDER BY r.id LIMIT 1`
+		)
+			.bind(bodySha, rawEmailId)
+			.first<{ id: number; raw: number }>();
+		if (other) {
+			const [copy, of] = other.raw < rawEmailId ? [transactionId, other.id] : [other.id, transactionId];
+			const marked = await env.DB.prepare(
+				`UPDATE transactions SET possible_dup_of = ?, needs_review = 1,
+				   review_reasons = (COALESCE(review_reasons, '[]')::jsonb || '["looks like a duplicate of an earlier email"]'::jsonb)::text
+				 WHERE id = ? AND possible_dup_of IS NULL AND confirmed_at IS NULL RETURNING id`
+			)
+				.bind(of, copy)
+				.first();
+			if (marked && copy === transactionId) needsReview = 1;
+		}
+	}
 
 	const status = needsReview ? 'review' : 'parsed';
 	await setStatus(env.DB, rawEmailId, status);

@@ -52,6 +52,9 @@ const HOLIDAYS = new Set([
 	'2027-08-09', '2027-10-28', '2027-12-25'
 ]);
 
+/** True when the list has that year's holidays. */
+export const hasHolidays = (year: number): boolean => [...HOLIDAYS].some((d) => d.startsWith(`${year}-`));
+
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 

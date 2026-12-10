@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ingestEmail } from './ingest';
+import { ingestEmail, sweepStuck } from './ingest';
 import {
 	accountActivity,
 	addAccount,
@@ -34,6 +34,7 @@ import {
 	matchCandidates,
 	monthSummary,
 	saveCorrection,
+	createTransfer,
 	searchLedger,
 	setAccountBalance,
 	setAccountKind,
@@ -121,6 +122,27 @@ describe('ingest', () => {
 		await saveCorrection(t.DB, row.id, { direction: 'debit', amount_minor: 999, currency: 'SGD', counterparty: 'Lunch', occurred_at: row.occurred_at, category_id: null, note: null, ignored: false });
 		await ingestEmail(t, { gmailId: 'a5', raw: email({ id: 'a5', amount: '12.50', to: 'KOPITIAM BEDOK' }), reparse: true });
 		expect(await getRow(t.DB, row.id)).toMatchObject({ amount_minor: 999, counterparty: 'Lunch' });
+	});
+	it('saves an edit, and writes a move between accounts, all or nothing', async () => {
+		const t = await setup();
+		/** The database, with one statement broken so it fails when it runs. */
+		const breaking = (match: string, nth = 1) => {
+			let seen = 0;
+			return new Proxy(t.DB, {
+				get: (o, k) => (k === 'prepare' ? (sql: string) => o.prepare(sql.includes(match) && ++seen === nth ? sql.replace(match, `${match}_broken`) : sql) : Reflect.get(o, k))
+			});
+		};
+		const row = await t.ingest({ id: 'a7', amount: '100.00', to: 'SHOPEE SG' });
+		const edit = { direction: 'debit' as const, amount_minor: 5000, currency: 'SGD', counterparty: 'Shop', occurred_at: row.occurred_at, category_id: null, note: null, ignored: false };
+		await expect(saveCorrection(breaking('DELETE FROM splits'), row.id, edit)).rejects.toThrow();
+		expect(await getRow(t.DB, row.id)).toMatchObject({ amount_minor: 10000, confirmed_at: null });
+
+		await t.DB.prepare(`INSERT INTO accounts (institution, last4) VALUES ('dbs', '1111'), ('dbs', '2222')`).run();
+		const [a, b] = (await listAllAccounts(t.DB)).map((x) => x.id);
+		const move = { amount_minor: 50000, currency: 'SGD', occurred_at: row.occurred_at, note: null, from: a, to: b };
+		await expect(createTransfer(breaking('INSERT INTO transactions', 2), move)).rejects.toThrow();
+		expect((await t.DB.prepare(`SELECT COUNT(*) AS n FROM transactions WHERE user_direction = 'transfer'`).first<{ n: number }>())!.n).toBe(0);
+		expect(await createTransfer(t.DB, move)).toHaveLength(2);
 	});
 	it('books an amount past 2^31 minor units, as SQLite could', async () => {
 		const t = await setup();
@@ -684,6 +706,43 @@ describe('emails that go wrong after they are stored', () => {
 		expect((await t.ingest({ id: 'd3', amount: '12.60', to: 'KOPITIAM BEDOK' })).needs_review).toBe(0);
 	});
 
+	it('flags a copy read at the same moment as the first, whichever finishes first', async () => {
+		for (const order of ['first ends first', 'copy ends first']) {
+			const t = await setup();
+			// Two copies read at once: neither sees the other's row at the first check.
+			const racing = new Proxy(t.DB, {
+				get: (o, k) =>
+					k === 'prepare' ? (sql: string) => (sql.includes('r.id < ?') ? { bind: () => ({ first: async () => null }) } : o.prepare(sql)) : Reflect.get(o, k)
+			});
+			const read = (id: string) => ingestEmail({ ...t, DB: racing }, { gmailId: id, raw: email({ id, amount: '12.50', to: 'KOPITIAM BEDOK' }) });
+			// Both emails are stored before either is booked; the order they finish in is what differs.
+			if (order === 'first ends first') {
+				await read('c1');
+				await read('c2');
+			} else {
+				await t.DB.prepare(`INSERT INTO raw_emails (gmail_id, body_sha256, received_at) VALUES ('c1', 'x', '2026-11-20T00:00:00Z')`).run();
+				await read('c2');
+				await read('c1');
+			}
+			const rows = (await t.DB.prepare('SELECT t.id, t.possible_dup_of, t.needs_review, r.gmail_id FROM transactions t JOIN raw_emails r ON r.id = t.raw_email_id ORDER BY r.id').all<{ id: number; possible_dup_of: number | null; needs_review: number; gmail_id: string }>()).results;
+			expect(rows.map((r) => r.gmail_id)).toEqual(['c1', 'c2']);
+			expect(rows[0]).toMatchObject({ possible_dup_of: null, needs_review: 0 });
+			expect(rows[1]).toMatchObject({ possible_dup_of: rows[0].id, needs_review: 1 });
+		}
+	});
+
+	it('puts an email that was stored but never read in "To check", after an hour', async () => {
+		const t = await setup();
+		await t.DB.prepare(`INSERT INTO raw_emails (gmail_id, body_sha256, received_at) VALUES ('s1', 'x', '2026-11-20T00:00:00Z')`).run();
+		await t.DB.prepare(`INSERT INTO raw_emails (gmail_id, body_sha256, received_at) VALUES ('s2', 'y', '2026-11-20T00:50:00Z')`).run();
+		expect(await sweepStuck(t.DB, new Date('2026-11-20T01:10:00Z'))).toBe(1);
+		const rows = (await t.DB.prepare('SELECT t.needs_review, t.review_reasons, r.gmail_id, r.parse_status FROM transactions t JOIN raw_emails r ON r.id = t.raw_email_id').all<{ needs_review: number; review_reasons: string; gmail_id: string; parse_status: string }>()).results;
+		expect(rows).toEqual([{ needs_review: 1, review_reasons: JSON.stringify(['could not read this email']), gmail_id: 's1', parse_status: 'failed' }]);
+		// Done once: the next run finds nothing.
+		expect(await sweepStuck(t.DB, new Date('2026-11-20T03:00:00Z'))).toBe(1);
+		expect(await sweepStuck(t.DB, new Date('2026-11-20T03:00:00Z'))).toBe(0);
+	});
+
 	it('keeps the first copy counted when it is read again after its copy arrived', async () => {
 		const t = await setup();
 		const first = await t.ingest({ id: 'r1', amount: '12.50', to: 'KOPITIAM BEDOK' });
@@ -705,6 +764,9 @@ describe('emails that go wrong after they are stored', () => {
 		// An email with no amount at all is still only kept.
 		const none = email({ id: 'u10', amount: '1.00', to: 'X' }).replace('Amount: SGD1.00', 'Your password was changed.');
 		expect(await ingestEmail(t, { gmailId: 'u10', raw: none })).toMatchObject({ status: 'no_amount' });
+		// ...and only for 90 days, like any other email.
+		const kept = await t.DB.prepare(`SELECT purge_after FROM raw_emails WHERE gmail_id = 'u10'`).first<{ purge_after: string | null }>();
+		expect(Date.parse(kept!.purge_after!) - Date.now()).toBeGreaterThan(89 * 86_400_000);
 	});
 
 	it('files an alert forwarded by hand under the bank it quotes', async () => {

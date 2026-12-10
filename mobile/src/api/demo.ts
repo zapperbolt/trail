@@ -44,6 +44,7 @@ function rows(month: string): LedgerRow[] {
     ignored: 0,
     needs_review: name === 'Guardian' ? 1 : 0,
     confirmed_at: null,
+    possible_dup_of: null,
   }));
 }
 

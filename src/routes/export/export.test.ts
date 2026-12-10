@@ -35,6 +35,31 @@ describe('CSV export', () => {
 		expect(amount).toEqual({ SPENT: '-12.50', GOT: '3.00', 'MOVED OUT': '-50.00', 'MOVED IN': '50.00', 'UNKNOWN WAY': '7.00' });
 	});
 
+	it('says a row is in totals only when Home counts it', async () => {
+		const db = await testDb();
+		const add = async (direction: string, flow: string | null, name: string, dupOf: number | null = null, confirmed: string | null = null) =>
+			(await db
+				.prepare(
+					`INSERT INTO transactions (source, received_at, parsed_direction, flow, parsed_amount_minor, parsed_currency, parsed_counterparty, parsed_occurred_at, possible_dup_of, confirmed_at)
+					 VALUES ('manual', '2026-11-05T04:00:00.000Z', ?, ?, 100, 'SGD', ?, '2026-11-05T04:00:00.000Z', ?, ?) RETURNING id`
+				)
+				.bind(direction, flow, name, dupOf, confirmed)
+				.first<{ id: number }>())!.id;
+		const first = await add('debit', 'out', 'SPENT');
+		await add('debit', 'out', 'COPY', first);
+		await add('debit', 'out', 'CHECKED COPY', first, '2026-11-06T00:00:00.000Z');
+		await add('transfer', 'out', 'MOVED');
+		const counted = Object.fromEntries(
+			(await (await get(db)).text())
+				.trim()
+				.split(/\r?\n/)
+				.slice(1)
+				.map((line) => line.split(','))
+				.map((c) => [c[4], c[8]])
+		);
+		expect(counted).toEqual({ SPENT: 'yes', COPY: 'no', 'CHECKED COPY': 'yes', MOVED: 'no' });
+	});
+
 	it('refuses to hand over a list it would have to cut short', async () => {
 		const db = await testDb();
 		await db
